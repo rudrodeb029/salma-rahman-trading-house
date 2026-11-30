@@ -4,6 +4,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  CalendarDays,
   CheckCircle2,
   Download,
   Flame,
@@ -11,7 +12,8 @@ import {
   Plus,
   RotateCcw,
   Search,
-  ShieldAlert,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -25,7 +27,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { exportToPDF, formatBDT, formatDate, todayISO } from '@/lib/format';
+import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
 import type { Product, ProductCategory } from '@/types/erp';
@@ -45,20 +47,19 @@ interface DamageFormState {
   date: string;
   productId: string;
   quantity: string;
-  unitCost: string;
   reason: string;
 }
 
 export function StockPage() {
-  const { state, stockByProductId, addDamage } = useErp();
+  const { state, stockByProductId, addDamage, deleteDamage } = useErp();
 
   const canRecordDamage = canMutate(state.currentRole, 'stock');
-  const isSalesperson = state.currentRole === 'salesperson';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('ledger');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ProductCategory>('All');
   const [statusFilter, setStatusFilter] = useState<StockStatusFilter>('All');
+  const [damageDateFilter, setDamageDateFilter] = useState('');
 
   const [damageDialogOpen, setDamageDialogOpen] = useState(false);
   const [damageForm, setDamageForm] = useState<DamageFormState>(() => {
@@ -67,7 +68,6 @@ export function StockPage() {
       date: todayISO(),
       productId: first?.id ?? '',
       quantity: '1',
-      unitCost: first ? String(first.purchasePrice) : '0',
       reason: '',
     };
   });
@@ -91,8 +91,8 @@ export function StockPage() {
       const purchaseReturned = summary?.purchaseReturned ?? 0;
       const damaged = summary?.damaged ?? 0;
       const currentStock = summary?.currentStock ?? product.openingStock;
+      const isOutOfStock = summary?.isOutOfStock ?? currentStock <= 0;
       const isLowStock = summary?.isLowStock ?? currentStock <= product.lowStockLimit;
-      const isOutOfStock = currentStock <= 0;
 
       return {
         product,
@@ -130,8 +130,6 @@ export function StockPage() {
       if (row.isLowStock) lowStockCount += 1;
     }
 
-    const totalDamageLossBDT = state.damages.reduce((acc, d) => acc + d.totalLoss, 0);
-
     return {
       opening,
       purchased,
@@ -142,9 +140,8 @@ export function StockPage() {
       damaged,
       currentStock,
       lowStockCount,
-      totalDamageLossBDT,
     };
-  }, [ledgerRows, state.damages]);
+  }, [ledgerRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -200,26 +197,40 @@ export function StockPage() {
     return [...state.damages].sort((a, b) => b.date.localeCompare(a.date));
   }, [state.damages]);
 
+  const dailyDamageGroups = useMemo(() => {
+    const map = new Map<string, { date: string; entries: number; totalQty: number }>();
+    for (const d of state.damages) {
+      const existing = map.get(d.date);
+      if (existing) {
+        existing.entries += 1;
+        existing.totalQty += d.quantity;
+      } else {
+        map.set(d.date, { date: d.date, entries: 1, totalQty: d.quantity });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+  }, [state.damages]);
+
+  const filteredDamages = useMemo(() => {
+    if (!damageDateFilter) return sortedDamages;
+    return sortedDamages.filter((d) => d.date === damageDateFilter);
+  }, [sortedDamages, damageDateFilter]);
+
+  const filteredDamageQty = useMemo(
+    () => filteredDamages.reduce((acc, d) => acc + d.quantity, 0),
+    [filteredDamages],
+  );
+
   const openDamageModal = () => {
     const first = state.products[0];
     setDamageForm({
       date: todayISO(),
       productId: first?.id ?? '',
       quantity: '1',
-      unitCost: first ? String(first.purchasePrice) : '0',
       reason: '',
     });
     setDamageError(null);
     setDamageDialogOpen(true);
-  };
-
-  const handleProductSelectChange = (productId: string) => {
-    const selected = productsById[productId];
-    setDamageForm((prev) => ({
-      ...prev,
-      productId,
-      unitCost: selected ? String(selected.purchasePrice) : prev.unitCost,
-    }));
   };
 
   const handleRecordDamage = (e: React.FormEvent) => {
@@ -230,39 +241,34 @@ export function StockPage() {
       return;
     }
     const quantity = Number(damageForm.quantity);
-    const unitCost = Number(damageForm.unitCost);
     const reason = damageForm.reason.trim();
 
     if (!Number.isFinite(quantity) || quantity <= 0) {
-      setDamageError('Damaged quantity must be greater than 0.');
-      return;
-    }
-    if (!Number.isFinite(unitCost) || unitCost < 0) {
-      setDamageError('Unit cost must be a valid non-negative number.');
+      setDamageError('Damaged / lost quantity must be greater than 0.');
       return;
     }
     if (!reason) {
-      setDamageError('Please provide a reason for the damage loss.');
+      setDamageError('Please provide a reason for the damage or loss.');
       return;
     }
 
-    const totalLoss = Math.round(quantity * unitCost);
     addDamage({
       date: damageForm.date || todayISO(),
       productId: product.id,
       quantity,
-      unitCost,
-      totalLoss,
       reason,
     });
 
-    toast.success(
-      `Recorded ${quantity} damaged pcs of ${product.code} (${formatBDT(totalLoss)} loss)`,
-    );
+    toast.success(`Recorded ${quantity} damaged/lost pcs of ${product.code} (${product.name})`);
     setDamageDialogOpen(false);
   };
 
-  const handleExportCSV = () => {
+  const handleDeleteDamage = (id: string, code: string, qty: number) => {
+    deleteDamage(id);
+    toast.success(`Removed damage entry (−${qty} pcs of ${code}) and restored stock`);
+  };
+
+  const handleExportPDF = () => {
     const headers = [
       'Code',
       'Product',
@@ -270,16 +276,16 @@ export function StockPage() {
       'Size',
       'Color',
       'Opening',
-      'Purchased (+)',
-      'Sold (-)',
-      'Sales Ret (+)',
-      'Purch Ret (-)',
+      'Stock In (+)',
+      'Stock Out (-)',
+      'Customer Ret (+)',
+      'Supplier Ret (-)',
       'Damaged (-)',
       'Current Stock',
       'Low Limit',
       'Status',
     ];
-    const rows = filteredRows.map((r) => [
+    const rows: (string | number)[][] = filteredRows.map((r) => [
       r.product.code,
       r.product.name,
       r.product.category,
@@ -295,24 +301,121 @@ export function StockPage() {
       r.product.lowStockLimit,
       r.isOutOfStock ? 'Out of Stock' : r.isLowStock ? 'Low Stock' : 'Healthy',
     ]);
+
+    if (filteredRows.length > 0) {
+      rows.push([
+        'TOTAL',
+        `${filteredRows.length} SKUs`,
+        '',
+        '',
+        '',
+        filteredTotals.opening,
+        filteredTotals.purchased,
+        filteredTotals.sold,
+        filteredTotals.salesReturned,
+        filteredTotals.purchaseReturned,
+        filteredTotals.damaged,
+        filteredTotals.currentStock,
+        '',
+        '',
+      ]);
+    }
+
     exportToPDF({
       filename: `stock-ledger-${todayISO()}`,
       title: 'Stock & Damage Movement Ledger',
-      subtitle: 'Opening + Purchases − Sales + Sales Returns − Purchase Returns − Damaged = Current Stock',
+      subtitle:
+        'Current Stock = Opening + Stock In − Stock Out + Customer Returns − Supplier Returns − Damaged',
       headers,
       rows,
       company: state.company,
+      summary: [
+        { label: 'Opening', value: `${filteredTotals.opening.toLocaleString('en-IN')} pcs` },
+        {
+          label: 'Stock In (+)',
+          value: `+${filteredTotals.purchased.toLocaleString('en-IN')} pcs`,
+          tone: 'success',
+        },
+        { label: 'Stock Out (−)', value: `−${filteredTotals.sold.toLocaleString('en-IN')} pcs` },
+        {
+          label: 'Current Stock',
+          value: `${filteredTotals.currentStock.toLocaleString('en-IN')} pcs`,
+          tone: 'success',
+        },
+      ],
       orientation: 'landscape',
     });
-    toast.success(`Opened Stock Ledger PDF (${rows.length} SKUs)`);
+    toast.success(`Opened Stock Ledger PDF (${filteredRows.length} SKUs)`);
   };
 
-  const previewDamageLoss = useMemo(() => {
-    const q = Number(damageForm.quantity);
-    const c = Number(damageForm.unitCost);
-    if (!Number.isFinite(q) || !Number.isFinite(c) || q < 0 || c < 0) return 0;
-    return Math.round(q * c);
-  }, [damageForm.quantity, damageForm.unitCost]);
+  const handleExportDamagePDF = (targetDate?: string) => {
+    const entries = targetDate
+      ? sortedDamages.filter((d) => d.date === targetDate)
+      : filteredDamages;
+    const totalQty = entries.reduce((acc, d) => acc + d.quantity, 0);
+    const activeDateLabel = targetDate || damageDateFilter;
+
+    const headers = [
+      'Date',
+      'SKU Code',
+      'Product',
+      'Size / Color',
+      'Damaged / Lost Qty',
+      'Reason',
+    ];
+    const rows: (string | number)[][] = entries.map((entry) => {
+      const product = productsById[entry.productId];
+      return [
+        formatDate(entry.date),
+        product?.code ?? '—',
+        product?.name ?? 'Removed SKU',
+        product ? `${product.size} / ${product.color}` : '—',
+        `-${entry.quantity} pcs`,
+        entry.reason,
+      ];
+    });
+
+    if (entries.length > 0) {
+      rows.push([
+        'TOTAL',
+        '',
+        `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`,
+        '',
+        `-${totalQty} pcs`,
+        '',
+      ]);
+    }
+
+    exportToPDF({
+      filename: activeDateLabel
+        ? `damage-loss-${activeDateLabel}`
+        : `damage-loss-log-${todayISO()}`,
+      title: activeDateLabel
+        ? `Damage / Loss Report — ${formatDate(activeDateLabel)}`
+        : 'Damage / Loss Log Report',
+      subtitle: activeDateLabel
+        ? `Single-day damaged & lost garment summary for ${formatDate(activeDateLabel)}`
+        : 'All recorded damaged & lost garment pieces deducted from stock',
+      headers,
+      rows,
+      company: state.company,
+      summary: [
+        { label: 'Report Scope', value: activeDateLabel ? formatDate(activeDateLabel) : 'All Dates' },
+        { label: 'Damage Entries', value: String(entries.length) },
+        {
+          label: 'Total Damaged / Lost',
+          value: `−${totalQty.toLocaleString('en-IN')} pcs`,
+          tone: 'danger',
+        },
+      ],
+      orientation: 'portrait',
+    });
+    toast.success(
+      activeDateLabel
+        ? `Opened Damage PDF for ${formatDate(activeDateLabel)} (${entries.length} entries)`
+        : `Opened Damage Log PDF (${entries.length} entries)`,
+    );
+  };
 
   return (
     <div className="min-w-0 space-y-5 sm:space-y-6">
@@ -323,15 +426,15 @@ export function StockPage() {
             Stock &amp; Damage Ledger
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Real-time SKU balances reconciled across opening stock, purchases, sales, returns, and
-            damages.
+            Real-time SKU quantities reconciled across opening stock, stock in, stock out, returns,
+            and damaged pieces.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <Button
             variant="outline"
-            onClick={handleExportCSV}
+            onClick={handleExportPDF}
             className="h-9 rounded-full border-border bg-card px-3.5 text-xs hover:bg-accent sm:px-4 sm:text-sm"
           >
             <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -343,13 +446,13 @@ export function StockPage() {
               className="h-9 rounded-full bg-primary px-4 text-xs text-primary-foreground hover:bg-primary/90 sm:px-5 sm:text-sm"
             >
               <Flame className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              Record Damage Loss
+              Record Damage / Loss
             </Button>
           )}
         </div>
       </div>
 
-      {/* Summary KPI Strip */}
+      {/* Summary KPI Strip (no bottom helper text) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-7">
         <div className="card-surface min-w-0 p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
@@ -363,7 +466,7 @@ export function StockPage() {
 
         <div className="card-surface min-w-0 p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
-            <span className="truncate">Purchased</span>
+            <span className="truncate">Stock In (+)</span>
             <ArrowDownLeft className="h-3.5 w-3.5 shrink-0 text-success" />
           </div>
           <p className="mt-2 truncate text-lg font-semibold tabular-nums text-success sm:text-2xl">
@@ -373,7 +476,7 @@ export function StockPage() {
 
         <div className="card-surface min-w-0 p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
-            <span className="truncate">Sold</span>
+            <span className="truncate">Stock Out (−)</span>
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-foreground" />
           </div>
           <p className="mt-2 truncate text-lg font-semibold tabular-nums text-foreground sm:text-2xl">
@@ -393,7 +496,7 @@ export function StockPage() {
 
         <div className="card-surface min-w-0 p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
-            <span className="truncate">Damaged</span>
+            <span className="truncate">Damaged / Lost (−)</span>
             <Flame className="h-3.5 w-3.5 shrink-0 text-peach" />
           </div>
           <p className="mt-2 truncate text-lg font-semibold tabular-nums text-peach sm:text-2xl">
@@ -437,7 +540,7 @@ export function StockPage() {
         </div>
         <div className="flex flex-wrap items-center gap-1 text-[11px] font-medium sm:gap-1.5 sm:text-xs">
           <span className="rounded-full bg-primary px-2.5 py-0.5 font-semibold text-primary-foreground sm:px-3 sm:py-1">
-            Current stock
+            Current Stock
           </span>
           <span className="px-0.5 text-muted-foreground">=</span>
           <span className="rounded-full bg-secondary px-2 py-0.5 text-foreground sm:px-2.5 sm:py-1">
@@ -445,19 +548,19 @@ export function StockPage() {
           </span>
           <span className="font-bold text-success">+</span>
           <span className="rounded-full bg-lime-soft px-2 py-0.5 text-success sm:px-2.5 sm:py-1">
-            Purchases
+            Stock In
           </span>
           <span className="font-bold text-peach">−</span>
           <span className="rounded-full bg-secondary px-2 py-0.5 text-foreground sm:px-2.5 sm:py-1">
-            Sales
+            Stock Out
           </span>
           <span className="font-bold text-success">+</span>
           <span className="rounded-full bg-lime-soft px-2 py-0.5 text-success sm:px-2.5 sm:py-1">
-            Sales returns
+            Customer Returns
           </span>
           <span className="font-bold text-peach">−</span>
           <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach sm:px-2.5 sm:py-1">
-            Purchase returns
+            Supplier Returns
           </span>
           <span className="font-bold text-peach">−</span>
           <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach sm:px-2.5 sm:py-1">
@@ -466,7 +569,7 @@ export function StockPage() {
         </div>
       </div>
 
-      {/* Tabbed Section: Stock Movement Ledger vs Recent Damage Log */}
+      {/* Tabbed Section: Stock Movement Ledger vs Damage / Loss Log */}
       <div className="card-surface overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-border/70 p-3.5 sm:p-5">
           {/* Tabs Row */}
@@ -493,17 +596,61 @@ export function StockPage() {
                 }`}
               >
                 <Flame className="h-3.5 w-3.5 text-peach" />
-                Damage Log ({state.damages.length})
+                Damage / Loss Log ({state.damages.length})
               </button>
             </div>
 
-            {activeTab === 'damages' && !isSalesperson && (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-peach-soft px-3 py-1.5 text-xs font-semibold text-peach sm:gap-2 sm:px-3.5">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                Total Damage Loss: {formatBDT(totals.totalDamageLossBDT)}
+            {activeTab === 'damages' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-peach-soft px-3 py-1.5 text-xs font-semibold text-peach sm:gap-2 sm:px-3.5">
+                  <Flame className="h-3.5 w-3.5 shrink-0" />
+                  {damageDateFilter
+                    ? `${formatDate(damageDateFilter)}: −${filteredDamageQty.toLocaleString('en-IN')} pcs`
+                    : `Total Damaged / Lost: −${totals.damaged.toLocaleString('en-IN')} pcs`}
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={() => handleExportDamagePDF()}
+                  className="h-8 rounded-full border-border bg-card px-3 text-xs hover:bg-accent"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Damage PDF
+                </Button>
               </div>
             )}
           </div>
+
+          {/* Date Filter (for Damage Log tab) */}
+          {activeTab === 'damages' && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-muted-foreground" />
+                <Input
+                  type="date"
+                  value={damageDateFilter}
+                  onChange={(e) => setDamageDateFilter(e.target.value)}
+                  aria-label="Filter damage log by date"
+                  className="h-9 w-auto rounded-full border-border bg-secondary/50 px-3 text-xs sm:text-sm"
+                />
+              </div>
+              {damageDateFilter && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDamageDateFilter('')}
+                  className="h-8 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear
+                </Button>
+              )}
+              <span className="text-[11px] text-muted-foreground sm:ml-auto sm:text-xs">
+                Showing <strong className="text-foreground">{filteredDamages.length}</strong> of{' '}
+                <strong className="text-foreground">{sortedDamages.length}</strong> damage entries
+              </span>
+            </div>
+          )}
 
           {/* Search & Filters (for Ledger tab) */}
           {activeTab === 'ledger' && (
@@ -561,266 +708,377 @@ export function StockPage() {
 
         {/* Ledger Table */}
         {activeTab === 'ledger' ? (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[880px] border-collapse text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
-                    <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Product SKU</th>
-                    <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Opening</th>
-                    <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">Purchased (+)</th>
-                    <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Sold (−)</th>
-                    <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">Sales Ret (+)</th>
-                    <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">Purch Ret (−)</th>
-                    <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">Damaged (−)</th>
-                    <th className="px-3 py-3 sm:px-4 sm:py-3.5">Current Stock</th>
-                    <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Low Limit</th>
-                    <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {filteredRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14">
-                        <Boxes className="mx-auto mb-2 h-8 w-8 opacity-40" />
-                        <p className="font-medium text-foreground">No stock records match your filter</p>
-                        <p className="mt-1 text-xs">
-                          Clear the search or status filter to view all SKUs.
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredRows.map((row) => {
-                      const pct = Math.min(
-                        100,
-                        Math.max(4, Math.round((Math.max(0, row.currentStock) / maxStockForBar) * 100)),
-                      );
-                      const barClass = row.isOutOfStock
-                        ? 'bg-destructive'
-                        : row.isLowStock
-                          ? 'bg-peach'
-                          : 'bar-lime';
-
-                      return (
-                        <tr
-                          key={row.product.id}
-                          className="transition-colors hover:bg-secondary/35"
-                        >
-                          <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
-                            <div className="flex items-center gap-2 sm:gap-2.5">
-                              <span className="rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:py-1 sm:text-xs">
-                                {row.product.code}
-                              </span>
-                              <div>
-                                <div className="font-medium text-foreground">
-                                  {row.product.name}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground sm:text-xs">
-                                  {row.product.size} · {row.product.color} · {row.product.category}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-3 sm:py-3.5">
-                            {row.opening}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle font-medium tabular-nums text-success sm:px-3 sm:py-3.5">
-                            {row.purchased > 0 ? `+${row.purchased}` : '0'}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle font-medium tabular-nums text-foreground sm:px-3 sm:py-3.5">
-                            {row.sold > 0 ? `−${row.sold}` : '0'}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-success sm:px-3 sm:py-3.5">
-                            {row.salesReturned > 0 ? `+${row.salesReturned}` : '0'}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
-                            {row.purchaseReturned > 0 ? `−${row.purchaseReturned}` : '0'}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
-                            {row.damaged > 0 ? `−${row.damaged}` : '0'}
-                          </td>
-                          <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
-                            <div className="flex items-center gap-2.5 sm:gap-3">
-                              <span
-                                className={`w-9 text-right text-xs font-bold tabular-nums sm:w-10 sm:text-sm ${
-                                  row.isOutOfStock
-                                    ? 'text-destructive'
-                                    : row.isLowStock
-                                      ? 'text-peach'
-                                      : 'text-foreground'
-                                }`}
-                              >
-                                {row.currentStock}
-                              </span>
-                              <div className="h-2 w-20 overflow-hidden rounded-full bg-secondary sm:h-2.5 sm:w-24">
-                                <div
-                                  className={`h-full rounded-full transition-all ${barClass}`}
-                                  style={{ width: `${row.currentStock <= 0 ? 0 : pct}%` }}
-                                />
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-3 sm:py-3.5">
-                            {row.product.lowStockLimit}
-                          </td>
-                          <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
-                            {row.isOutOfStock ? (
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive sm:px-2.5 sm:py-1 sm:text-xs">
-                                <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
-                                Out of Stock
-                              </span>
-                            ) : row.isLowStock ? (
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-medium text-peach sm:px-2.5 sm:py-1 sm:text-xs">
-                                <AlertTriangle className="h-3 w-3" />
-                                Low Stock
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium text-success sm:px-2.5 sm:py-1 sm:text-xs">
-                                <CheckCircle2 className="h-3 w-3" />
-                                Healthy
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-                {filteredRows.length > 0 && (
-                  <tfoot>
-                    <tr className="border-t-2 border-border bg-secondary/40 text-[11px] font-semibold text-foreground sm:text-xs">
-                      <td className="px-3.5 py-3 sm:px-5 sm:py-3.5">
-                        Total ({filteredRows.length} SKUs)
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums sm:px-3 sm:py-3.5">
-                        {filteredTotals.opening}
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums text-success sm:px-3 sm:py-3.5">
-                        +{filteredTotals.purchased}
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums sm:px-3 sm:py-3.5">
-                        −{filteredTotals.sold}
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums text-success sm:px-3 sm:py-3.5">
-                        +{filteredTotals.salesReturned}
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
-                        −{filteredTotals.purchaseReturned}
-                      </td>
-                      <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
-                        −{filteredTotals.damaged}
-                      </td>
-                      <td className="px-3 py-3 text-xs font-bold tabular-nums sm:px-4 sm:py-3.5 sm:text-sm">
-                        {filteredTotals.currentStock} pcs
-                      </td>
-                      <td colSpan={2} className="px-3.5 py-3 text-right text-muted-foreground sm:px-5 sm:py-3.5">
-                        Formula verified
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
-          </>
-        ) : (
-          /* Recent Damage Log Tab */
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+            <table className="w-full min-w-[880px] border-collapse text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
-                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Date</th>
-                  <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product SKU</th>
-                  <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Damaged Qty</th>
-                  {!isSalesperson && <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Unit Cost</th>}
-                  {!isSalesperson && <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Total Loss</th>}
-                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Reason</th>
+                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Product SKU</th>
+                  <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Opening</th>
+                  <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">
+                    Stock In (+)
+                  </th>
+                  <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Stock Out (−)</th>
+                  <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">
+                    Cust Ret (+)
+                  </th>
+                  <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">
+                    Supp Ret (−)
+                  </th>
+                  <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">
+                    Damaged (−)
+                  </th>
+                  <th className="px-3 py-3 sm:px-4 sm:py-3.5">Current Stock</th>
+                  <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Low Limit</th>
+                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {sortedDamages.length === 0 ? (
+                {filteredRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={isSalesperson ? 4 : 6}
+                      colSpan={10}
                       className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                     >
-                      <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-success opacity-60" />
-                      <p className="font-medium text-foreground">No damage losses recorded</p>
+                      <Boxes className="mx-auto mb-2 h-8 w-8 opacity-40" />
+                      <p className="font-medium text-foreground">
+                        No stock records match your filter
+                      </p>
                       <p className="mt-1 text-xs">
-                        Damaged pieces logged here automatically deduct from stock and P&amp;L.
+                        Clear the search or status filter to view all SKUs.
                       </p>
                     </td>
                   </tr>
                 ) : (
-                  sortedDamages.map((entry) => {
-                    const product = productsById[entry.productId];
+                  filteredRows.map((row) => {
+                    const pct = Math.min(
+                      100,
+                      Math.max(4, Math.round((Math.max(0, row.currentStock) / maxStockForBar) * 100)),
+                    );
+                    const barClass = row.isOutOfStock
+                      ? 'bg-destructive'
+                      : row.isLowStock
+                        ? 'bg-peach'
+                        : 'bar-lime';
+
                     return (
-                      <tr key={entry.id} className="transition-colors hover:bg-secondary/35">
-                        <td className="px-3.5 py-2.5 align-middle text-[11px] font-medium whitespace-nowrap text-muted-foreground sm:px-5 sm:py-3.5 sm:text-xs">
-                          {formatDate(entry.date)}
-                        </td>
-                        <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
-                          {product ? (
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:text-xs">
-                                {product.code}
-                              </span>
-                              <div>
-                                <div className="font-medium text-foreground">{product.name}</div>
-                                <div className="text-[11px] text-muted-foreground sm:text-xs">
-                                  {product.size} · {product.color}
-                                </div>
+                      <tr
+                        key={row.product.id}
+                        className="transition-colors hover:bg-secondary/35"
+                      >
+                        <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
+                          <div className="flex items-center gap-2 sm:gap-2.5">
+                            <span className="rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:py-1 sm:text-xs">
+                              {row.product.code}
+                            </span>
+                            <div>
+                              <div className="font-medium text-foreground">
+                                {row.product.name}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground sm:text-xs">
+                                {row.product.size} · {row.product.color} · {row.product.category}
                               </div>
                             </div>
+                          </div>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-3 sm:py-3.5">
+                          {row.opening}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle font-medium tabular-nums text-success sm:px-3 sm:py-3.5">
+                          {row.purchased > 0 ? `+${row.purchased}` : '0'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle font-medium tabular-nums text-foreground sm:px-3 sm:py-3.5">
+                          {row.sold > 0 ? `−${row.sold}` : '0'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-success sm:px-3 sm:py-3.5">
+                          {row.salesReturned > 0 ? `+${row.salesReturned}` : '0'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
+                          {row.purchaseReturned > 0 ? `−${row.purchaseReturned}` : '0'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
+                          {row.damaged > 0 ? `−${row.damaged}` : '0'}
+                        </td>
+                        <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
+                          <div className="flex items-center gap-2.5 sm:gap-3">
+                            <span
+                              className={`w-9 text-right text-xs font-bold tabular-nums sm:w-10 sm:text-sm ${
+                                row.isOutOfStock
+                                  ? 'text-destructive'
+                                  : row.isLowStock
+                                    ? 'text-peach'
+                                    : 'text-foreground'
+                              }`}
+                            >
+                              {row.currentStock}
+                            </span>
+                            <div className="h-2 w-20 overflow-hidden rounded-full bg-secondary sm:h-2.5 sm:w-24">
+                              <div
+                                className={`animate-bar-x h-full rounded-full ${barClass}`}
+                                style={{ width: `${row.currentStock <= 0 ? 0 : pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-3 sm:py-3.5">
+                          {row.product.lowStockLimit}
+                        </td>
+                        <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
+                          {row.isOutOfStock ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive sm:px-2.5 sm:py-1 sm:text-xs">
+                              <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                              Out of Stock
+                            </span>
+                          ) : row.isLowStock ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-medium text-peach sm:px-2.5 sm:py-1 sm:text-xs">
+                              <AlertTriangle className="h-3 w-3" />
+                              Low Stock
+                            </span>
                           ) : (
-                            <span className="text-xs text-muted-foreground">Removed SKU</span>
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium text-success sm:px-2.5 sm:py-1 sm:text-xs">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Healthy
+                            </span>
                           )}
-                        </td>
-                        <td className="px-3 py-2.5 text-right align-middle font-semibold whitespace-nowrap tabular-nums text-peach sm:px-4 sm:py-3.5">
-                          −{entry.quantity} pcs
-                        </td>
-                        {!isSalesperson && (
-                          <td className="px-3 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
-                            {formatBDT(entry.unitCost)}
-                          </td>
-                        )}
-                        {!isSalesperson && (
-                          <td className="px-3 py-2.5 text-right align-middle font-semibold tabular-nums text-peach sm:px-4 sm:py-3.5">
-                            {formatBDT(entry.totalLoss)}
-                          </td>
-                        )}
-                        <td className="px-3.5 py-2.5 align-middle text-xs text-foreground sm:px-5 sm:py-3.5 sm:text-sm">
-                          {entry.reason}
                         </td>
                       </tr>
                     );
                   })
                 )}
               </tbody>
-              {sortedDamages.length > 0 && !isSalesperson && (
+              {filteredRows.length > 0 && (
                 <tfoot>
-                  <tr className="border-t-2 border-border bg-peach-soft/40 text-[11px] font-semibold text-foreground sm:text-xs">
-                    <td colSpan={2} className="px-3.5 py-3 sm:px-5 sm:py-3.5">
-                      Total Recorded Damage ({sortedDamages.length} entries)
+                  <tr className="border-t-2 border-border bg-secondary/40 text-[11px] font-semibold text-foreground sm:text-xs">
+                    <td className="px-3.5 py-3 sm:px-5 sm:py-3.5">
+                      Total ({filteredRows.length} SKUs)
                     </td>
-                    <td className="px-3 py-3 text-right tabular-nums text-peach sm:px-4 sm:py-3.5">
-                      −{totals.damaged} pcs
+                    <td className="px-2.5 py-3 text-right tabular-nums sm:px-3 sm:py-3.5">
+                      {filteredTotals.opening}
                     </td>
-                    <td className="px-3 py-3 sm:px-4 sm:py-3.5" />
-                    <td className="px-3 py-3 text-right text-xs font-bold tabular-nums text-peach sm:px-4 sm:py-3.5 sm:text-sm">
-                      {formatBDT(totals.totalDamageLossBDT)}
+                    <td className="px-2.5 py-3 text-right tabular-nums text-success sm:px-3 sm:py-3.5">
+                      +{filteredTotals.purchased}
                     </td>
-                    <td className="px-3.5 py-3 text-right text-muted-foreground sm:px-5 sm:py-3.5">
-                      Deducted from Net Profit
+                    <td className="px-2.5 py-3 text-right tabular-nums sm:px-3 sm:py-3.5">
+                      −{filteredTotals.sold}
+                    </td>
+                    <td className="px-2.5 py-3 text-right tabular-nums text-success sm:px-3 sm:py-3.5">
+                      +{filteredTotals.salesReturned}
+                    </td>
+                    <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
+                      −{filteredTotals.purchaseReturned}
+                    </td>
+                    <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
+                      −{filteredTotals.damaged}
+                    </td>
+                    <td className="px-3 py-3 text-xs font-bold tabular-nums sm:px-4 sm:py-3.5 sm:text-sm">
+                      {filteredTotals.currentStock} pcs
+                    </td>
+                    <td
+                      colSpan={2}
+                      className="px-3.5 py-3 text-right text-muted-foreground sm:px-5 sm:py-3.5"
+                    >
+                      Formula verified
                     </td>
                   </tr>
                 </tfoot>
               )}
             </table>
           </div>
+        ) : (
+          /* Damage / Loss Log Tab */
+          <div className="space-y-4">
+            {/* Daily Damage / Loss Totals Summary Card */}
+            {dailyDamageGroups.length > 0 && (
+              <div className="border-b border-border/70 bg-secondary/20 p-3.5 sm:p-5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CalendarDays className="h-4 w-4 text-peach" />
+                    <h2 className="text-sm font-semibold text-foreground sm:text-base">
+                      Daily Damage / Loss Totals
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground sm:text-xs">
+                    Click a date to filter · Export any single day separately
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto rounded-2xl border border-border/70 bg-card">
+                  <table className="w-full min-w-[460px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        <th className="px-3.5 py-2.5 sm:px-4">Date</th>
+                        <th className="px-3 py-2.5 text-right sm:px-4">Entries</th>
+                        <th className="px-3 py-2.5 text-right sm:px-4">Total Damaged</th>
+                        <th className="px-3.5 py-2.5 text-right sm:px-4">Day PDF</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {dailyDamageGroups.map((day) => {
+                        const isSelected = damageDateFilter === day.date;
+                        return (
+                          <tr
+                            key={day.date}
+                            onClick={() =>
+                              setDamageDateFilter((prev) => (prev === day.date ? '' : day.date))
+                            }
+                            className={`cursor-pointer transition-colors ${
+                              isSelected ? 'bg-peach-soft/60' : 'hover:bg-secondary/35'
+                            }`}
+                          >
+                            <td className="px-3.5 py-2.5 font-medium text-foreground sm:px-4">
+                              <div className="flex items-center gap-2">
+                                <span>{formatDate(day.date)}</span>
+                                {isSelected && (
+                                  <span className="rounded-full bg-peach/15 px-2 py-0.5 text-[10px] font-semibold text-peach">
+                                    Filtered
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground sm:px-4">
+                              {day.entries}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-peach sm:px-4">
+                              −{day.totalQty.toLocaleString('en-IN')} pcs
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right sm:px-4">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleExportDamagePDF(day.date);
+                                }}
+                                className="h-7 rounded-full border-border bg-card px-2.5 text-[11px] hover:bg-accent sm:text-xs"
+                              >
+                                <Download className="h-3 w-3" />
+                                Export Day PDF
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
+                    <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Date</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product SKU</th>
+                    <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Damaged / Lost Qty</th>
+                    <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Reason</th>
+                    {canRecordDamage && (
+                      <th className="px-3.5 py-3 text-right sm:px-5 sm:py-3.5">Actions</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {filteredDamages.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={canRecordDamage ? 5 : 4}
+                        className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
+                      >
+                        <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-success opacity-60" />
+                        <p className="font-medium text-foreground">
+                          {damageDateFilter
+                            ? `No damage entries on ${formatDate(damageDateFilter)}`
+                            : 'No damage or loss entries recorded'}
+                        </p>
+                        <p className="mt-1 text-xs">
+                          {damageDateFilter
+                            ? 'Clear the date filter to view all recorded damage entries.'
+                            : 'Damaged pieces logged here automatically deduct from current SKU stock.'}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDamages.map((entry) => {
+                      const product = productsById[entry.productId];
+                      return (
+                        <tr key={entry.id} className="transition-colors hover:bg-secondary/35">
+                          <td className="px-3.5 py-2.5 align-middle text-[11px] font-medium whitespace-nowrap text-muted-foreground sm:px-5 sm:py-3.5 sm:text-xs">
+                            {formatDate(entry.date)}
+                          </td>
+                          <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
+                            {product ? (
+                              <div className="flex items-center gap-2">
+                                <span className="rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:text-xs">
+                                  {product.code}
+                                </span>
+                                <div>
+                                  <div className="font-medium text-foreground">{product.name}</div>
+                                  <div className="text-[11px] text-muted-foreground sm:text-xs">
+                                    {product.size} · {product.color}
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">Removed SKU</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right align-middle font-semibold whitespace-nowrap tabular-nums text-peach sm:px-4 sm:py-3.5">
+                            −{entry.quantity} pcs
+                          </td>
+                          <td className="px-3.5 py-2.5 align-middle text-xs text-foreground sm:px-5 sm:py-3.5 sm:text-sm">
+                            {entry.reason}
+                          </td>
+                          {canRecordDamage && (
+                            <td className="px-3.5 py-2.5 text-right align-middle sm:px-5 sm:py-3.5">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() =>
+                                  handleDeleteDamage(
+                                    entry.id,
+                                    product?.code ?? 'SKU',
+                                    entry.quantity,
+                                  )
+                                }
+                                className="h-8 w-8 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                title="Delete damage entry"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {filteredDamages.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-border bg-peach-soft/40 text-[11px] font-semibold text-foreground sm:text-xs">
+                      <td colSpan={2} className="px-3.5 py-3 sm:px-5 sm:py-3.5">
+                        Total{damageDateFilter ? ` (${formatDate(damageDateFilter)})` : ''} —{' '}
+                        {filteredDamages.length}{' '}
+                        {filteredDamages.length === 1 ? 'entry' : 'entries'}
+                      </td>
+                      <td className="px-3 py-3 text-right text-xs font-bold tabular-nums text-peach sm:px-4 sm:py-3.5 sm:text-sm">
+                        −{filteredDamageQty.toLocaleString('en-IN')} pcs
+                      </td>
+                      <td
+                        colSpan={canRecordDamage ? 2 : 1}
+                        className="px-3.5 py-3 text-right text-muted-foreground sm:px-5 sm:py-3.5"
+                      >
+                        Deducted from Current Stock
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
         )}
       </div>
 
-      {/* Record Damage Loss Modal */}
+      {/* Record Damage / Loss Modal */}
       <Dialog open={damageDialogOpen} onOpenChange={setDamageDialogOpen}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-lg sm:p-6">
           <DialogHeader>
@@ -828,11 +1086,11 @@ export function StockPage() {
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-peach-soft text-peach">
                 <Flame className="h-4 w-4" />
               </span>
-              Record Damage Loss
+              Record Damage / Loss
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
-              Log damaged garment pieces. Stock quantity is deducted immediately and loss is
-              reflected in P&amp;L.
+              Log damaged or lost garment pieces. Stock quantity is deducted immediately from the
+              selected SKU.
             </DialogDescription>
           </DialogHeader>
 
@@ -857,7 +1115,7 @@ export function StockPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="dmg-qty">Damaged Quantity (pcs) *</Label>
+                <Label htmlFor="dmg-qty">Damaged / Lost Qty (pcs) *</Label>
                 <Input
                   id="dmg-qty"
                   type="number"
@@ -876,7 +1134,7 @@ export function StockPage() {
               <select
                 id="dmg-product"
                 value={damageForm.productId}
-                onChange={(e) => handleProductSelectChange(e.target.value)}
+                onChange={(e) => setDamageForm((f) => ({ ...f, productId: e.target.value }))}
                 className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
                 required
               >
@@ -894,41 +1152,13 @@ export function StockPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="dmg-cost">Unit Cost (৳) *</Label>
-                <Input
-                  id="dmg-cost"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={damageForm.unitCost}
-                  onChange={(e) => setDamageForm((f) => ({ ...f, unitCost: e.target.value }))}
-                  className="rounded-xl tabular-nums"
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Auto-filled from SKU purchase price
-                </p>
-              </div>
-
-              <div className="flex flex-col justify-center rounded-2xl border border-peach/25 bg-peach-soft/60 px-4 py-3">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-peach">
-                  Estimated Loss
-                </span>
-                <span className="mt-0.5 text-xl font-bold tabular-nums text-peach">
-                  {formatBDT(previewDamageLoss)}
-                </span>
-              </div>
-            </div>
-
             <div className="space-y-1.5">
               <Label htmlFor="dmg-reason">Reason *</Label>
               <Input
                 id="dmg-reason"
                 value={damageForm.reason}
                 onChange={(e) => setDamageForm((f) => ({ ...f, reason: e.target.value }))}
-                placeholder="Describe what caused the damage..."
+                placeholder="Describe what caused the damage or loss..."
                 className="rounded-xl"
                 required
               />
@@ -957,7 +1187,7 @@ export function StockPage() {
               </Button>
               <Button type="submit" className="rounded-full px-6">
                 <Plus className="h-4 w-4" />
-                Save Damage Loss
+                Save Damage / Loss
               </Button>
             </DialogFooter>
           </form>

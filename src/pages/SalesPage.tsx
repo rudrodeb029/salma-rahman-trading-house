@@ -1,22 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
+  Boxes,
+  Calendar,
   Download,
   FileText,
+  PackageMinus,
   Plus,
   Printer,
   Search,
-  ShoppingBag,
   Trash2,
-  TrendingUp,
-  Wallet,
+  Truck,
+  Users,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useErp } from '@/store/erp-store';
-import { exportToPDF, formatBDT, formatDate, todayISO } from '@/lib/format';
+import { calcCourierSummary } from '@/lib/calculations';
+import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
-import type { PaymentAccount, Sale } from '@/types/erp';
+import { COURIER_PRESETS } from '@/types/erp';
+import type { Sale } from '@/types/erp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,24 +43,13 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
 
-const ACCOUNTS: { value: PaymentAccount; label: string }[] = [
-  { value: 'cash', label: 'Cash' },
-  { value: 'bank', label: 'Bank' },
-  { value: 'bKash', label: 'bKash' },
-  { value: 'Nagad', label: 'Nagad' },
-];
-
-const ACCOUNT_BADGE: Record<PaymentAccount, string> = {
-  cash: 'bg-lime-soft text-foreground border-lime/40',
-  bank: 'bg-secondary text-foreground border-border',
-  bKash: 'bg-pink-50 text-pink-700 border-pink-200',
-  Nagad: 'bg-peach-soft text-peach border-peach/30',
-};
+const CUSTOM_COURIER_VALUE = '__custom__';
 
 function generateNextInvoiceNo(sales: Sale[]): string {
   const year = new Date().getFullYear();
@@ -68,7 +61,7 @@ function generateNextInvoiceNo(sales: Sale[]): string {
       if (n > maxSeq) maxSeq = n;
     }
   }
-  return `INV-${year}-${String(maxSeq + 1).padStart(3, '0')}`;
+  return `OUT-${year}-${String(maxSeq + 1).padStart(3, '0')}`;
 }
 
 export function NewSaleDialog({
@@ -84,44 +77,40 @@ export function NewSaleDialog({
     () => state.parties.filter((p) => p.type === 'customer'),
     [state.parties],
   );
-  const activeStaff = useMemo(
-    () => state.staff.filter((s) => s.active),
-    [state.staff],
-  );
+
+  const knownSalespersons = useMemo(() => {
+    const set = new Set<string>(['Salma Rahman']);
+    for (const s of state.sales) {
+      if (s.salesperson) set.add(s.salesperson);
+    }
+    return Array.from(set);
+  }, [state.sales]);
 
   const [date, setDate] = useState(todayISO());
   const [invoiceNo, setInvoiceNo] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [productId, setProductId] = useState('');
-  const [priceType, setPriceType] = useState<'retail' | 'wholesale'>('retail');
   const [quantity, setQuantity] = useState('1');
-  const [rate, setRate] = useState('0');
-  const [discount, setDiscount] = useState('0');
-  const [paid, setPaid] = useState('0');
-  const [account, setAccount] = useState<PaymentAccount>('cash');
-  const [salesperson, setSalesperson] = useState('');
+  const [salesperson, setSalesperson] = useState('Salma Rahman');
+  const [courierSelect, setCourierSelect] = useState<string>(COURIER_PRESETS[0]);
+  const [customCourier, setCustomCourier] = useState('');
+  const [trackingNo, setTrackingNo] = useState('');
   const [note, setNote] = useState('');
 
   useEffect(() => {
     if (open) {
-      const defaultCustomer = customers[0]?.id ?? '';
-      const defaultProduct = state.products[0];
-      const defaultStaff = activeStaff[0]?.name ?? 'Salma Rahman';
       setDate(todayISO());
       setInvoiceNo(generateNextInvoiceNo(state.sales));
-      setCustomerId(defaultCustomer);
-      setProductId(defaultProduct?.id ?? '');
-      setPriceType('retail');
+      setCustomerId(customers[0]?.id ?? '');
+      setProductId(state.products[0]?.id ?? '');
       setQuantity('1');
-      const initialRate = defaultProduct?.retailPrice ?? 0;
-      setRate(String(initialRate));
-      setDiscount('0');
-      setPaid(String(initialRate));
-      setAccount('cash');
-      setSalesperson(defaultStaff);
+      setSalesperson(knownSalespersons[0] ?? 'Salma Rahman');
+      setCourierSelect(COURIER_PRESETS[0]);
+      setCustomCourier('');
+      setTrackingNo('');
       setNote('');
     }
-  }, [open, customers, state.products, state.sales, activeStaff]);
+  }, [open, customers, state.products, state.sales, knownSalespersons]);
 
   const selectedProduct = useMemo(
     () => state.products.find((p) => p.id === productId),
@@ -133,37 +122,8 @@ export function NewSaleDialog({
     : 0;
 
   const qtyNum = Math.max(0, Number(quantity) || 0);
-  const rateNum = Math.max(0, Number(rate) || 0);
-  const discountNum = Math.max(0, Number(discount) || 0);
-  const grossTotal = qtyNum * rateNum;
-  const total = Math.max(0, grossTotal - discountNum);
-  const paidNum = Math.max(0, Math.min(total, Number(paid) || 0));
-  const due = Math.max(0, total - paidNum);
   const exceedsStock = selectedProduct !== undefined && qtyNum > availableStock;
-
-  const handleProductChange = (nextId: string) => {
-    setProductId(nextId);
-    const prod = state.products.find((p) => p.id === nextId);
-    if (prod) {
-      const nextRate = priceType === 'wholesale' ? prod.wholesalePrice : prod.retailPrice;
-      setRate(String(nextRate));
-      const nextTotal = Math.max(0, qtyNum * nextRate - discountNum);
-      setPaid(String(nextTotal));
-    }
-  };
-
-  const handlePriceTypeChange = (nextType: 'retail' | 'wholesale') => {
-    setPriceType(nextType);
-    if (selectedProduct) {
-      const nextRate =
-        nextType === 'wholesale'
-          ? selectedProduct.wholesalePrice
-          : selectedProduct.retailPrice;
-      setRate(String(nextRate));
-      const nextTotal = Math.max(0, qtyNum * nextRate - discountNum);
-      setPaid(String(nextTotal));
-    }
-  };
+  const isCustomCourier = courierSelect === CUSTOM_COURIER_VALUE;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,61 +132,64 @@ export function NewSaleDialog({
       return;
     }
     if (!productId) {
-      toast.error('Please select a product.');
+      toast.error('Please select a product SKU.');
       return;
     }
     if (qtyNum <= 0) {
       toast.error('Quantity must be greater than 0.');
       return;
     }
-    if (rateNum <= 0) {
-      toast.error('Rate must be greater than 0.');
+
+    const resolvedCourier = isCustomCourier
+      ? customCourier.trim() || 'Direct Pickup'
+      : courierSelect;
+
+    if (isCustomCourier && !customCourier.trim()) {
+      toast.error('Please enter the custom courier name.');
       return;
     }
 
-    const trimmedInvoice = invoiceNo.trim() || generateNextInvoiceNo(state.sales);
+    const trimmedRef = invoiceNo.trim() || generateNextInvoiceNo(state.sales);
     const created = addSale({
       date,
-      invoiceNo: trimmedInvoice,
+      invoiceNo: trimmedRef,
       customerId,
       productId,
       quantity: qtyNum,
-      rate: rateNum,
-      discount: discountNum,
-      total,
-      paid: paidNum,
-      due,
       salesperson: salesperson.trim() || 'Salma Rahman',
-      priceType,
-      account,
+      courier: resolvedCourier,
+      trackingNo: trackingNo.trim() || undefined,
       note: note.trim() || undefined,
     });
 
-    toast.success(`Sale ${created.invoiceNo} recorded (${formatBDT(created.total)})`);
+    toast.success(
+      `Stock Out ${created.invoiceNo} recorded (−${created.quantity} pcs via ${resolvedCourier})`,
+    );
     onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl">
+      <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-lime text-foreground">
-              <ShoppingBag className="h-4 w-4" />
+              <PackageMinus className="h-4 w-4" />
             </span>
-            New Sales Invoice
+            Record Stock Out
           </DialogTitle>
           <DialogDescription>
-            Record a retail or wholesale sale. Stock and cash/bank balances update automatically.
+            Dispatch garment units to a customer via courier or pickup. Live SKU stock updates
+            immediately.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="sale-date">Date</Label>
+              <Label htmlFor="out-date">Date</Label>
               <Input
-                id="sale-date"
+                id="out-date"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -234,38 +197,22 @@ export function NewSaleDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="sale-invoice">Invoice No.</Label>
+              <Label htmlFor="out-ref">Ref / Invoice No.</Label>
               <Input
-                id="sale-invoice"
+                id="out-ref"
                 value={invoiceNo}
                 onChange={(e) => setInvoiceNo(e.target.value)}
-                placeholder="INV-2026-001"
+                placeholder="OUT-2026-001"
                 required
               />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sale-salesperson">Salesperson</Label>
-              <Select value={salesperson} onValueChange={setSalesperson}>
-                <SelectTrigger id="sale-salesperson">
-                  <SelectValue placeholder="Select salesperson" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Salma Rahman">Salma Rahman (Owner)</SelectItem>
-                  {activeStaff.map((st) => (
-                    <SelectItem key={st.id} value={st.name}>
-                      {st.name} — {st.position}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="sale-customer">Customer</Label>
+              <Label htmlFor="out-customer">Customer</Label>
               <Select value={customerId} onValueChange={setCustomerId}>
-                <SelectTrigger id="sale-customer">
+                <SelectTrigger id="out-customer">
                   <SelectValue placeholder="Select customer" />
                 </SelectTrigger>
                 <SelectContent>
@@ -279,37 +226,26 @@ export function NewSaleDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label>Price Tier</Label>
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-secondary p-1">
-                <button
-                  type="button"
-                  onClick={() => handlePriceTypeChange('retail')}
-                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
-                    priceType === 'retail'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Retail {selectedProduct ? `(${formatBDT(selectedProduct.retailPrice)})` : ''}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePriceTypeChange('wholesale')}
-                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
-                    priceType === 'wholesale'
-                      ? 'bg-lime text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Wholesale {selectedProduct ? `(${formatBDT(selectedProduct.wholesalePrice)})` : ''}
-                </button>
-              </div>
+              <Label htmlFor="out-salesperson">Salesperson</Label>
+              <Input
+                id="out-salesperson"
+                list="salesperson-options"
+                value={salesperson}
+                onChange={(e) => setSalesperson(e.target.value)}
+                placeholder="Staff name"
+                required
+              />
+              <datalist id="salesperson-options">
+                {knownSalespersons.map((sp) => (
+                  <option key={sp} value={sp} />
+                ))}
+              </datalist>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="sale-product">Product SKU</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="out-product">Product SKU</Label>
               {selectedProduct && (
                 <span
                   className={`text-xs font-medium px-2 py-0.5 rounded-full ${
@@ -318,12 +254,12 @@ export function NewSaleDialog({
                       : 'bg-lime-soft text-foreground'
                   }`}
                 >
-                  Available Stock: {availableStock} {selectedProduct.unit}
+                  Available Stock: {availableStock} pcs
                 </span>
               )}
             </div>
-            <Select value={productId} onValueChange={handleProductChange}>
-              <SelectTrigger id="sale-product">
+            <Select value={productId} onValueChange={setProductId}>
+              <SelectTrigger id="out-product">
                 <SelectValue placeholder="Select product SKU" />
               </SelectTrigger>
               <SelectContent>
@@ -331,7 +267,7 @@ export function NewSaleDialog({
                   const st = stockByProductId[p.id]?.currentStock ?? 0;
                   return (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.code} — {p.name} ({p.size}, {p.color}) • Stock: {st}
+                      {p.code} — {p.name} ({p.size}, {p.color}) • Stock: {st} pcs
                     </SelectItem>
                   );
                 })}
@@ -345,18 +281,61 @@ export function NewSaleDialog({
               <div>
                 <p className="font-semibold">Quantity exceeds current stock!</p>
                 <p className="opacity-90">
-                  Requested {qtyNum} {selectedProduct.unit}, but only {availableStock} available in
-                  inventory. You can still proceed if stock is being reconciled.
+                  Requested {qtyNum} pcs, but only {availableStock} pcs available in inventory. You
+                  can still proceed if stock is being reconciled.
                 </p>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Courier & Tracking */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="sale-qty">Quantity</Label>
+              <Label htmlFor="out-courier">Courier / Delivery Method</Label>
+              <Select value={courierSelect} onValueChange={setCourierSelect}>
+                <SelectTrigger id="out-courier">
+                  <SelectValue placeholder="Select courier" />
+                </SelectTrigger>
+                <SelectContent>
+                  {COURIER_PRESETS.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_COURIER_VALUE}>Other (Custom)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="out-tracking">Tracking / Parcel ID (Optional)</Label>
               <Input
-                id="sale-qty"
+                id="out-tracking"
+                value={trackingNo}
+                onChange={(e) => setTrackingNo(e.target.value)}
+                placeholder="e.g., SF-88214"
+              />
+            </div>
+          </div>
+
+          {isCustomCourier && (
+            <div className="space-y-1.5">
+              <Label htmlFor="out-custom-courier">Custom Courier Name</Label>
+              <Input
+                id="out-custom-courier"
+                value={customCourier}
+                onChange={(e) => setCustomCourier(e.target.value)}
+                placeholder="Enter courier or transport service name..."
+                required
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="out-qty">Quantity Out (pcs)</Label>
+              <Input
+                id="out-qty"
                 type="number"
                 min="1"
                 step="1"
@@ -365,109 +344,16 @@ export function NewSaleDialog({
                 required
               />
             </div>
+
             <div className="space-y-1.5">
-              <Label htmlFor="sale-rate">Rate (BDT)</Label>
+              <Label htmlFor="out-note">Note (Optional)</Label>
               <Input
-                id="sale-rate"
-                type="number"
-                min="0"
-                step="1"
-                value={rate}
-                onChange={(e) => setRate(e.target.value)}
-                required
+                id="out-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Delivery challan or remark..."
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sale-discount">Discount (BDT)</Label>
-              <Input
-                id="sale-discount"
-                type="number"
-                min="0"
-                step="1"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-secondary/70 p-3.5 sm:p-4 space-y-3 border border-border/60">
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="min-w-0">
-                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Net Total
-                </p>
-                <p className="text-sm sm:text-lg font-bold tabular-nums truncate">{formatBDT(total)}</p>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-muted-foreground">Paid</p>
-                <p className="text-sm sm:text-lg font-bold tabular-nums truncate text-success">
-                  {formatBDT(paidNum)}
-                </p>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-muted-foreground">Due</p>
-                <p
-                  className={`text-sm sm:text-lg font-bold tabular-nums truncate ${
-                    due > 0 ? 'text-peach' : 'text-muted-foreground'
-                  }`}
-                >
-                  {formatBDT(due)}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/60">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="sale-paid">Paid Amount (BDT)</Label>
-                  <button
-                    type="button"
-                    onClick={() => setPaid(String(total))}
-                    className="text-[11px] font-semibold text-foreground bg-lime-soft hover:bg-lime px-2 py-0.5 rounded-full transition-colors"
-                  >
-                    Full Paid
-                  </button>
-                </div>
-                <Input
-                  id="sale-paid"
-                  type="number"
-                  min="0"
-                  max={total}
-                  step="1"
-                  value={paid}
-                  onChange={(e) => setPaid(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="sale-account">Payment Account</Label>
-                <Select
-                  value={account}
-                  onValueChange={(v) => setAccount(v as PaymentAccount)}
-                >
-                  <SelectTrigger id="sale-account">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCOUNTS.map((acc) => (
-                      <SelectItem key={acc.value} value={acc.value}>
-                        {acc.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="sale-note">Note (Optional)</Label>
-            <Input
-              id="sale-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Delivery instructions or payment remark..."
-            />
           </div>
 
           <DialogFooter className="gap-2">
@@ -478,7 +364,7 @@ export function NewSaleDialog({
               type="submit"
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              Record Sale ({formatBDT(total)})
+              Record Stock Out (−{qtyNum} pcs)
             </Button>
           </DialogFooter>
         </form>
@@ -492,10 +378,12 @@ export function SalesPage() {
   const canEdit = canMutate(state.currentRole, 'sales');
 
   const [newSaleOpen, setNewSaleOpen] = useState(false);
-  const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
+  const [slipSale, setSlipSale] = useState<Sale | null>(null);
   const [search, setSearch] = useState('');
   const [salespersonFilter, setSalespersonFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'due'>('all');
+  const [courierFilter, setCourierFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState('');
+  const [activeTab, setActiveTab] = useState<'dispatches' | 'daily'>('dispatches');
 
   const partyById = useMemo(() => {
     const map: Record<string, (typeof state.parties)[number]> = {};
@@ -517,102 +405,187 @@ export function SalesPage() {
     return Array.from(set).sort();
   }, [state.sales]);
 
+  const dailyStockOutTotals = useMemo(() => {
+    const byDate = new Map<
+      string,
+      { date: string; dispatches: number; units: number; couriers: Set<string> }
+    >();
+    for (const s of state.sales) {
+      const cName = s.courier?.trim() || 'Direct Pickup';
+      const existing = byDate.get(s.date);
+      if (existing) {
+        existing.dispatches += 1;
+        existing.units += s.quantity;
+        existing.couriers.add(cName);
+      } else {
+        byDate.set(s.date, {
+          date: s.date,
+          dispatches: 1,
+          units: s.quantity,
+          couriers: new Set([cName]),
+        });
+      }
+    }
+    return Array.from(byDate.values())
+      .map((item) => ({
+        date: item.date,
+        dispatches: item.dispatches,
+        units: item.units,
+        couriers: Array.from(item.couriers),
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [state.sales]);
+
+  const courierSummary = useMemo(
+    () =>
+      calcCourierSummary(
+        state,
+        dateFilter ? { from: dateFilter, to: dateFilter } : undefined,
+      ),
+    [state, dateFilter],
+  );
+
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
     return [...state.sales]
       .sort((a, b) => b.date.localeCompare(a.date))
       .filter((s) => {
-        if (statusFilter === 'paid' && s.due > 0) return false;
-        if (statusFilter === 'due' && s.due <= 0) return false;
+        if (dateFilter && s.date !== dateFilter) return false;
         if (salespersonFilter !== 'all' && s.salesperson !== salespersonFilter) return false;
+        const saleCourier = s.courier?.trim() || 'Direct Pickup';
+        if (courierFilter !== 'all' && saleCourier !== courierFilter) return false;
         if (!q) return true;
         const customer = partyById[s.customerId];
         const product = productById[s.productId];
         return (
           s.invoiceNo.toLowerCase().includes(q) ||
           s.salesperson.toLowerCase().includes(q) ||
+          saleCourier.toLowerCase().includes(q) ||
+          (s.trackingNo?.toLowerCase().includes(q) ?? false) ||
+          (s.note?.toLowerCase().includes(q) ?? false) ||
           (customer?.name.toLowerCase().includes(q) ?? false) ||
           (customer?.shopName.toLowerCase().includes(q) ?? false) ||
           (product?.name.toLowerCase().includes(q) ?? false) ||
           (product?.code.toLowerCase().includes(q) ?? false)
         );
       });
-  }, [state.sales, search, statusFilter, salespersonFilter, partyById, productById]);
+  }, [state.sales, search, salespersonFilter, courierFilter, dateFilter, partyById, productById]);
 
   const kpis = useMemo(() => {
-    let grossSales = 0;
-    let totalDiscounts = 0;
-    let netCollected = 0;
-    let totalDue = 0;
+    let totalOut = 0;
+    const skuSet = new Set<string>();
+    const custSet = new Set<string>();
     for (const s of filteredSales) {
-      grossSales += s.quantity * s.rate;
-      totalDiscounts += s.discount;
-      netCollected += s.paid;
-      totalDue += s.due;
+      totalOut += s.quantity;
+      skuSet.add(s.productId);
+      custSet.add(s.customerId);
     }
-    return { grossSales, totalDiscounts, netCollected, totalDue };
+    return {
+      totalOut,
+      totalDispatches: filteredSales.length,
+      uniqueSkus: skuSet.size,
+      activeCustomers: custSet.size,
+    };
   }, [filteredSales]);
 
-  const handleExportCSV = () => {
+  const exportSalesList = (
+    items: Sale[],
+    opts: { filename: string; title: string; subtitle: string },
+  ) => {
+    const totalOut = items.reduce((sum, s) => sum + s.quantity, 0);
+    const uniqueSkus = new Set(items.map((s) => s.productId)).size;
+    const activeCustomers = new Set(items.map((s) => s.customerId)).size;
+    const rows: (string | number)[][] = items.map((s) => {
+      const cust = partyById[s.customerId];
+      const prod = productById[s.productId];
+      return [
+        formatDate(s.date),
+        s.invoiceNo,
+        cust ? `${cust.name} (${cust.shopName})` : s.customerId,
+        prod ? `${prod.code} - ${prod.name}` : s.productId,
+        prod ? `${prod.size} / ${prod.color}` : '',
+        `-${s.quantity} pcs`,
+        s.courier?.trim() || 'Direct Pickup',
+        s.trackingNo ?? '—',
+        s.salesperson,
+        s.note ?? '',
+      ];
+    });
+    if (items.length > 0) {
+      rows.push([
+        'TOTAL',
+        `${items.length} dispatch(es)`,
+        '',
+        '',
+        '',
+        `-${totalOut} pcs`,
+        '',
+        '',
+        '',
+        '',
+      ]);
+    }
+
     exportToPDF({
-      filename: `sales-report-${todayISO()}`,
-      title: 'Sales & Invoices Register',
-      subtitle: `${filteredSales.length} invoice(s) • All amounts in BDT`,
+      filename: opts.filename,
+      title: opts.title,
+      subtitle: opts.subtitle,
       headers: [
         'Date',
-        'Invoice No',
+        'Ref / Invoice No',
         'Customer',
         'Product',
-        'Size/Color',
-        'Tier',
-        'Qty',
-        'Rate',
-        'Discount',
-        'Total',
-        'Paid',
-        'Due',
+        'Size / Color',
+        'Qty Out',
+        'Courier',
+        'Tracking ID',
         'Salesperson',
-        'Account',
+        'Note',
       ],
-      rows: filteredSales.map((s) => {
-        const cust = partyById[s.customerId];
-        const prod = productById[s.productId];
-        return [
-          formatDate(s.date),
-          s.invoiceNo,
-          cust ? `${cust.name} (${cust.shopName})` : s.customerId,
-          prod ? `${prod.code} - ${prod.name}` : s.productId,
-          prod ? `${prod.size} / ${prod.color}` : '',
-          s.priceType,
-          s.quantity,
-          formatBDT(s.rate),
-          formatBDT(s.discount),
-          formatBDT(s.total),
-          formatBDT(s.paid),
-          formatBDT(s.due),
-          s.salesperson,
-          s.account,
-        ];
-      }),
+      rows,
       company: state.company,
       summary: [
-        { label: 'Gross Sales', value: formatBDT(kpis.grossSales) },
-        { label: 'Total Discounts', value: formatBDT(kpis.totalDiscounts) },
-        { label: 'Net Collected', value: formatBDT(kpis.netCollected), tone: 'success' },
-        { label: 'Total Due', value: formatBDT(kpis.totalDue), tone: kpis.totalDue > 0 ? 'danger' : 'success' },
+        { label: 'Total Stock Out', value: `-${totalOut} pcs` },
+        { label: 'Total Dispatches', value: String(items.length) },
+        { label: 'Unique SKUs Moved', value: String(uniqueSkus) },
+        { label: 'Active Customers', value: String(activeCustomers) },
       ],
       orientation: 'landscape',
     });
-    toast.success(`Opened Sales PDF (${filteredSales.length} invoices)`);
+  };
+
+  const handleExportPDF = () => {
+    const scopeParts: string[] = [`${filteredSales.length} dispatch(es)`];
+    if (dateFilter) scopeParts.push(`Date: ${formatDate(dateFilter)}`);
+    if (courierFilter !== 'all') scopeParts.push(`Courier: ${courierFilter}`);
+
+    exportSalesList(filteredSales, {
+      filename: `stock-out-register-${dateFilter || todayISO()}`,
+      title: dateFilter
+        ? `Stock Out (Deliveries) — ${formatDate(dateFilter)}`
+        : 'Stock Out (Deliveries) Register',
+      subtitle: `${scopeParts.join(' • ')} • Pure unit quantities`,
+    });
+    toast.success(`Opened Stock Out PDF (${filteredSales.length} dispatches)`);
+  };
+
+  const handleExportDayPDF = (dayDate: string) => {
+    const dayItems = state.sales.filter((s) => s.date === dayDate);
+    exportSalesList(dayItems, {
+      filename: `stock-out-${dayDate}`,
+      title: `Daily Stock Out Report — ${formatDate(dayDate)}`,
+      subtitle: `${dayItems.length} dispatch(es) on ${formatDate(dayDate)} • Pure unit quantities`,
+    });
+    toast.success(`Opened Stock Out PDF for ${formatDate(dayDate)}`);
   };
 
   const handleDelete = (sale: Sale) => {
     deleteSale(sale.id);
-    toast.success(`Deleted invoice ${sale.invoiceNo}`);
+    toast.success(`Deleted dispatch ${sale.invoiceNo}`);
   };
 
-  const invoiceCustomer = invoiceSale ? partyById[invoiceSale.customerId] : undefined;
-  const invoiceProduct = invoiceSale ? productById[invoiceSale.productId] : undefined;
+  const slipCustomer = slipSale ? partyById[slipSale.customerId] : undefined;
+  const slipProduct = slipSale ? productById[slipSale.productId] : undefined;
 
   return (
     <div className="space-y-6">
@@ -620,16 +593,16 @@ export function SalesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight">
-            Sales &amp; Invoices
+            Stock Out (Deliveries)
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Manage retail &amp; wholesale invoices, track collections, and print customer bills.
+            Track outgoing garment stock by customer, courier, SKU, and salesperson.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
-            onClick={handleExportCSV}
+            onClick={handleExportPDF}
             className="rounded-xl text-xs sm:text-sm"
           >
             <Download className="h-4 w-4 mr-1.5" />
@@ -641,7 +614,7 @@ export function SalesPage() {
               className="rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-xs sm:text-sm"
             >
               <Plus className="h-4 w-4 mr-1.5" />
-              New Sale
+              Record Stock Out
             </Button>
           )}
         </div>
@@ -652,260 +625,466 @@ export function SalesPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Gross Sales
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground">
-              <TrendingUp className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
-            {formatBDT(kpis.grossSales)}
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Total Discounts
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-              <ShoppingBag className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
-            {formatBDT(kpis.totalDiscounts)}
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Net Collected
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-success">
-            {formatBDT(kpis.netCollected)}
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Total Due
+              Total Stock Out
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-peach-soft text-peach">
-              <Wallet className="h-4 w-4" />
+              <PackageMinus className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-peach">
-            {formatBDT(kpis.totalDue)}
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {kpis.totalOut} pcs
+          </p>
+        </div>
+
+        <div className="card-surface p-3.5 sm:p-5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
+              Total Dispatches
+            </span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
+              <Truck className="h-4 w-4" />
+            </span>
+          </div>
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {kpis.totalDispatches}
+          </p>
+        </div>
+
+        <div className="card-surface p-3.5 sm:p-5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
+              Unique SKUs Moved
+            </span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground">
+              <Boxes className="h-4 w-4" />
+            </span>
+          </div>
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {kpis.uniqueSkus}
+          </p>
+        </div>
+
+        <div className="card-surface p-3.5 sm:p-5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
+              Active Customers
+            </span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
+              <Users className="h-4 w-4" />
+            </span>
+          </div>
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {kpis.activeCustomers}
           </p>
         </div>
       </div>
 
-      {/* Filters & Table Card */}
+      {/* Courier Breakdown & Dispatches Card */}
       <div className="card-surface p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative w-full lg:flex-1 lg:max-w-md">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search invoice, customer, product, or salesperson..."
-              className="pl-9 rounded-xl text-xs sm:text-sm"
-            />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {activeTab === 'daily' ? (
+                <Calendar className="h-4 w-4 text-muted-foreground" />
+              ) : (
+                <Truck className="h-4 w-4 text-muted-foreground" />
+              )}
+              <h2 className="text-xs sm:text-sm font-semibold">
+                {activeTab === 'daily'
+                  ? 'Daily Stock Out Totals'
+                  : `Courier Dispatch Breakdown${dateFilter ? ` — ${formatDate(dateFilter)}` : ''}`}
+              </h2>
+            </div>
+            {activeTab === 'dispatches' && courierFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setCourierFilter('all')}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear courier filter
+              </button>
+            )}
+            {activeTab === 'daily' && dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+              >
+                <X className="h-3.5 w-3.5" />
+                Show all dates
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={salespersonFilter} onValueChange={setSalespersonFilter}>
-              <SelectTrigger className="w-full sm:w-[180px] rounded-xl text-xs sm:text-sm">
-                <SelectValue placeholder="All Salespersons" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Salespersons</SelectItem>
-                {salespersons.map((sp) => (
-                  <SelectItem key={sp} value={sp}>
-                    {sp}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('dispatches');
+                setCourierFilter('all');
+              }}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                activeTab === 'dispatches' && courierFilter === 'all'
+                  ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                  : 'bg-secondary/70 text-foreground border-transparent hover:border-border'
+              }`}
+            >
+              <span>All Couriers</span>
+              <span
+                className={`tabular-nums px-1.5 py-0.5 rounded-md text-[11px] ${
+                  activeTab === 'dispatches' && courierFilter === 'all'
+                    ? 'bg-white/15 text-primary-foreground'
+                    : 'bg-card text-muted-foreground'
+                }`}
+              >
+                {courierSummary.totalDispatchedUnits} pcs
+              </span>
+            </button>
 
-            <div className="inline-flex rounded-xl bg-secondary p-1">
-              {(['all', 'paid', 'due'] as const).map((status) => (
+            <button
+              type="button"
+              onClick={() => setActiveTab('daily')}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                activeTab === 'daily'
+                  ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                  : 'bg-secondary/70 text-foreground border-transparent hover:border-border'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              <span>Daily Stock Out Totals</span>
+              <span
+                className={`tabular-nums px-1.5 py-0.5 rounded-md text-[11px] ${
+                  activeTab === 'daily'
+                    ? 'bg-white/15 text-primary-foreground'
+                    : 'bg-card text-muted-foreground'
+                }`}
+              >
+                {dailyStockOutTotals.length} {dailyStockOutTotals.length === 1 ? 'day' : 'days'}
+              </span>
+            </button>
+
+            {courierSummary.byCourier.map((item) => {
+              const active = activeTab === 'dispatches' && courierFilter === item.courier;
+              return (
                 <button
-                  key={status}
+                  key={item.courier}
                   type="button"
-                  onClick={() => setStatusFilter(status)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg capitalize transition-all ${
-                    statusFilter === status
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
+                  onClick={() => {
+                    setActiveTab('dispatches');
+                    setCourierFilter(active ? 'all' : item.courier);
+                  }}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                    active
+                      ? 'bg-lime text-foreground border-lime shadow-xs'
+                      : 'bg-secondary/70 text-foreground border-transparent hover:border-border'
                   }`}
                 >
-                  {status}
+                  <span>{item.courier}</span>
+                  <span
+                    className={`tabular-nums px-1.5 py-0.5 rounded-md text-[11px] ${
+                      active ? 'bg-foreground/10 text-foreground' : 'bg-card text-muted-foreground'
+                    }`}
+                  >
+                    {item.totalUnits} pcs
+                  </span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
+
+            {courierSummary.byCourier.length === 0 && (
+              <span className="text-xs text-muted-foreground py-1">
+                No courier dispatches recorded for this date.
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="overflow-x-auto -mx-4 px-4 sm:-mx-5 sm:px-5">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>Date</TableHead>
-                <TableHead>Invoice No.</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead>Product (Size / Color)</TableHead>
-                <TableHead className="text-right">Qty</TableHead>
-                <TableHead className="text-right">Rate</TableHead>
-                <TableHead className="text-right">Discount</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">Paid</TableHead>
-                <TableHead className="text-right">Due</TableHead>
-                <TableHead>Salesperson</TableHead>
-                <TableHead>Account</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredSales.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={13} className="text-center py-10 text-muted-foreground">
-                    No sales invoices match the current filter.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredSales.map((sale) => {
-                  const customer = partyById[sale.customerId];
-                  const product = productById[sale.productId];
-                  return (
-                    <TableRow key={sale.id}>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(sale.date)}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-semibold text-xs">
-                        <div>{sale.invoiceNo}</div>
-                        <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                          {sale.priceType}
-                        </span>
-                      </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <div className="font-medium text-sm">
-                          {customer?.name ?? 'Walk-in Customer'}
-                        </div>
-                        {customer?.shopName && (
-                          <div className="text-xs text-muted-foreground">{customer.shopName}</div>
-                        )}
-                      </TableCell>
-                      <TableCell className="min-w-[170px]">
-                        <div className="font-medium text-sm">
-                          {product?.name ?? sale.productId}
-                        </div>
-                        {product && (
-                          <div className="text-xs text-muted-foreground">
-                            {product.code} • {product.size} / {product.color}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums font-medium">
-                        {sale.quantity}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {formatBDT(sale.rate)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {sale.discount > 0 ? formatBDT(sale.discount) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums font-semibold">
-                        {formatBDT(sale.total)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-success font-medium">
-                        {formatBDT(sale.paid)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {sale.due > 0 ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-peach-soft text-peach">
-                            {formatBDT(sale.due)}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-lime-soft text-success">
-                            Paid
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        {sale.salesperson}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ACCOUNT_BADGE[sale.account]}`}
-                        >
-                          {sale.account}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 rounded-lg"
-                            title="View Printable Invoice"
-                            onClick={() => setInvoiceSale(sale)}
-                          >
-                            <FileText className="h-4 w-4" />
-                          </Button>
-                          {canEdit && (
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive"
-                              title="Delete Sale"
-                              onClick={() => handleDelete(sale)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </div>
+        {/* Tab Content inside Courier card */}
+        {activeTab === 'daily' ? (
+          <div className="border-t border-border/70 pt-4">
+            <div className="overflow-x-auto -mx-4 px-4 sm:-mx-5 sm:px-5">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Date</TableHead>
+                    <TableHead className="text-right">Dispatches</TableHead>
+                    <TableHead>Couriers</TableHead>
+                    <TableHead className="text-right">Total Stock Out</TableHead>
+                    <TableHead className="text-right">Export</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {dailyStockOutTotals.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center py-10 text-muted-foreground">
+                        No daily stock out records yet.
                       </TableCell>
                     </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                  ) : (
+                    dailyStockOutTotals.map((day) => {
+                      const active = dateFilter === day.date;
+                      return (
+                        <TableRow
+                          key={day.date}
+                          onClick={() => {
+                            setDateFilter(active ? '' : day.date);
+                            setActiveTab('dispatches');
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            active ? 'bg-lime-soft/60 hover:bg-lime-soft/80' : ''
+                          }`}
+                        >
+                          <TableCell className="whitespace-nowrap font-medium text-xs sm:text-sm">
+                            {formatDate(day.date)}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-xs sm:text-sm text-muted-foreground">
+                            {day.dispatches}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                              {day.couriers.map((c) => (
+                                <span
+                                  key={c}
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-secondary text-foreground"
+                                >
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right whitespace-nowrap tabular-nums">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-peach-soft text-peach">
+                              −{day.units} pcs
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-right whitespace-nowrap">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2.5 rounded-lg text-xs"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleExportDayPDF(day.date);
+                              }}
+                            >
+                              <Download className="h-3.5 w-3.5 mr-1" />
+                              Export Day PDF
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        ) : (
+          <div className="border-t border-border/70 pt-4 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative w-full lg:flex-1 lg:max-w-md">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search ref, customer, courier, tracking ID, SKU..."
+                  className="pl-9 rounded-xl text-xs sm:text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <div className="relative">
+                    <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      type="date"
+                      aria-label="Filter by date"
+                      value={dateFilter}
+                      onChange={(e) => setDateFilter(e.target.value)}
+                      className="pl-8 w-[155px] rounded-xl text-xs sm:text-sm"
+                    />
+                  </div>
+                  {dateFilter && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDateFilter('')}
+                      className="h-9 px-2.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5 mr-1" />
+                      Clear
+                    </Button>
+                  )}
+                </div>
+
+                <Select value={salespersonFilter} onValueChange={setSalespersonFilter}>
+                  <SelectTrigger className="w-full sm:w-[180px] rounded-xl text-xs sm:text-sm">
+                    <SelectValue placeholder="All Salespersons" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Salespersons</SelectItem>
+                    {salespersons.map((sp) => (
+                      <SelectItem key={sp} value={sp}>
+                        {sp}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto -mx-4 px-4 sm:-mx-5 sm:px-5">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Date</TableHead>
+                    <TableHead>Ref / Invoice No</TableHead>
+                    <TableHead>Customer</TableHead>
+                    <TableHead>Product (Size / Color)</TableHead>
+                    <TableHead className="text-right">Qty Out</TableHead>
+                    <TableHead>Courier</TableHead>
+                    <TableHead>Salesperson</TableHead>
+                    <TableHead>Note</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredSales.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">
+                        No stock out dispatches match the current filter.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredSales.map((sale) => {
+                      const customer = partyById[sale.customerId];
+                      const product = productById[sale.productId];
+                      const saleCourier = sale.courier?.trim() || 'Direct Pickup';
+                      return (
+                        <TableRow key={sale.id}>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                            {formatDate(sale.date)}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap font-semibold text-xs">
+                            {sale.invoiceNo}
+                          </TableCell>
+                          <TableCell className="min-w-[140px]">
+                            <div className="font-medium text-sm">
+                              {customer?.name ?? 'Walk-in Customer'}
+                            </div>
+                            {customer?.shopName && (
+                              <div className="text-xs text-muted-foreground">{customer.shopName}</div>
+                            )}
+                          </TableCell>
+                          <TableCell className="min-w-[180px]">
+                            <div className="font-medium text-sm">
+                              {product?.name ?? sale.productId}
+                            </div>
+                            {product && (
+                              <div className="text-xs text-muted-foreground">
+                                {product.code} • {product.size} / {product.color}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right whitespace-nowrap tabular-nums">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-peach-soft text-peach">
+                              −{sale.quantity} pcs
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-foreground">
+                              <Truck className="h-3 w-3 text-muted-foreground" />
+                              {saleCourier}
+                            </div>
+                            {sale.trackingNo && (
+                              <div className="mt-0.5 text-[11px] font-mono text-muted-foreground">
+                                {sale.trackingNo}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs">
+                            {sale.salesperson}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground max-w-[200px]">
+                            {sale.note || '—'}
+                          </TableCell>
+                          <TableCell className="text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-8 w-8 rounded-lg"
+                                title="View Dispatch Slip"
+                                onClick={() => setSlipSale(sale)}
+                              >
+                                <FileText className="h-4 w-4" />
+                              </Button>
+                              {canEdit && (
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive"
+                                  title="Delete Dispatch"
+                                  onClick={() => handleDelete(sale)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+                {filteredSales.length > 0 && (
+                  <TableFooter>
+                    <TableRow>
+                      <TableCell colSpan={4} className="font-semibold text-xs sm:text-sm">
+                        Total Stock Out ({filteredSales.length} dispatch
+                        {filteredSales.length === 1 ? '' : 'es'})
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap tabular-nums font-bold text-peach">
+                        −{kpis.totalOut} pcs
+                      </TableCell>
+                      <TableCell colSpan={4} />
+                    </TableRow>
+                  </TableFooter>
+                )}
+              </Table>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* New Sale Dialog */}
+      {/* Record Stock Out Dialog */}
       <NewSaleDialog open={newSaleOpen} onOpenChange={setNewSaleOpen} />
 
-      {/* Printable Invoice Modal */}
-      <Dialog open={invoiceSale !== null} onOpenChange={(o) => !o && setInvoiceSale(null)}>
+      {/* Printable Dispatch Slip Modal (Quantity-only) */}
+      <Dialog open={slipSale !== null} onOpenChange={(o) => !o && setSlipSale(null)}>
         <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between pr-6">
-              <span>Sales Invoice</span>
-              {invoiceSale && (
+              <span>Delivery Dispatch Slip</span>
+              {slipSale && (
                 <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-lime-soft text-foreground">
-                  {invoiceSale.invoiceNo}
+                  {slipSale.invoiceNo}
                 </span>
               )}
             </DialogTitle>
             <DialogDescription>
-              Printable invoice copy for {state.company.name}
+              Printable stock dispatch challan for {state.company.name}
             </DialogDescription>
           </DialogHeader>
 
-          {invoiceSale && (
+          {slipSale && (
             <div className="space-y-4 sm:space-y-5 rounded-2xl border border-border bg-card p-3.5 sm:p-5 text-sm">
-              {/* Company & Invoice Meta */}
+              {/* Company & Dispatch Meta */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-border pb-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -921,113 +1100,90 @@ export function SalesPage() {
                   <p className="text-xs text-muted-foreground">Phone: {state.company.phone}</p>
                 </div>
                 <div className="sm:text-right text-xs space-y-1">
-                  <p className="font-semibold text-sm">{invoiceSale.invoiceNo}</p>
-                  <p className="text-muted-foreground">Date: {formatDate(invoiceSale.date)}</p>
+                  <p className="font-semibold text-sm">{slipSale.invoiceNo}</p>
+                  <p className="text-muted-foreground">Date: {formatDate(slipSale.date)}</p>
                   <p className="text-muted-foreground">
-                    Tier:{' '}
-                    <span className="capitalize font-medium text-foreground">
-                      {invoiceSale.priceType}
+                    Courier:{' '}
+                    <span className="font-medium text-foreground">
+                      {slipSale.courier?.trim() || 'Direct Pickup'}
                     </span>
                   </p>
-                  <p className="text-muted-foreground">Salesperson: {invoiceSale.salesperson}</p>
+                  {slipSale.trackingNo && (
+                    <p className="text-muted-foreground">
+                      Tracking:{' '}
+                      <span className="font-mono font-medium text-foreground">
+                        {slipSale.trackingNo}
+                      </span>
+                    </p>
+                  )}
+                  <p className="text-muted-foreground">Salesperson: {slipSale.salesperson}</p>
                 </div>
               </div>
 
               {/* Customer Info */}
               <div className="rounded-xl bg-secondary/60 p-3 text-xs space-y-0.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Bill To
+                  Deliver To
                 </p>
                 <p className="font-semibold text-sm text-foreground">
-                  {invoiceCustomer?.name ?? 'Walk-in Customer'}
+                  {slipCustomer?.name ?? 'Walk-in Customer'}
                 </p>
-                {invoiceCustomer?.shopName && (
-                  <p className="text-muted-foreground">{invoiceCustomer.shopName}</p>
+                {slipCustomer?.shopName && (
+                  <p className="text-muted-foreground">{slipCustomer.shopName}</p>
                 )}
-                {invoiceCustomer?.mobile && (
+                {slipCustomer?.mobile && (
                   <p className="text-muted-foreground">
-                    {invoiceCustomer.mobile} • {invoiceCustomer.address}
+                    {slipCustomer.mobile} • {slipCustomer.address}
                   </p>
                 )}
               </div>
 
-              {/* Line Item */}
+              {/* Line Item (Quantity Only) */}
               <div className="border border-border rounded-xl overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-secondary/70 text-muted-foreground">
                     <tr>
-                      <th className="text-left p-2.5 font-medium">Item</th>
-                      <th className="text-right p-2.5 font-medium">Qty</th>
-                      <th className="text-right p-2.5 font-medium">Rate</th>
-                      <th className="text-right p-2.5 font-medium">Amount</th>
+                      <th className="text-left p-2.5 font-medium">SKU</th>
+                      <th className="text-left p-2.5 font-medium">Product</th>
+                      <th className="text-left p-2.5 font-medium">Size / Color</th>
+                      <th className="text-right p-2.5 font-medium">Qty Dispatched</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr className="border-t border-border">
-                      <td className="p-2.5">
-                        <div className="font-semibold text-foreground">
-                          {invoiceProduct?.name ?? invoiceSale.productId}
-                        </div>
-                        {invoiceProduct && (
-                          <div className="text-muted-foreground">
-                            {invoiceProduct.code} • Size {invoiceProduct.size}, {invoiceProduct.color}
-                          </div>
-                        )}
+                      <td className="p-2.5 font-mono text-muted-foreground">
+                        {slipProduct?.code ?? '—'}
                       </td>
-                      <td className="p-2.5 text-right tabular-nums">{invoiceSale.quantity}</td>
-                      <td className="p-2.5 text-right tabular-nums">
-                        {formatBDT(invoiceSale.rate)}
+                      <td className="p-2.5 font-semibold text-foreground">
+                        {slipProduct?.name ?? slipSale.productId}
                       </td>
-                      <td className="p-2.5 text-right tabular-nums font-medium">
-                        {formatBDT(invoiceSale.quantity * invoiceSale.rate)}
+                      <td className="p-2.5 text-muted-foreground">
+                        {slipProduct ? `${slipProduct.size} / ${slipProduct.color}` : '—'}
+                      </td>
+                      <td className="p-2.5 text-right tabular-nums font-bold text-foreground">
+                        {slipSale.quantity} pcs
                       </td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
-              {/* Totals */}
-              <div className="space-y-1.5 text-xs ml-auto max-w-[240px]">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Subtotal</span>
-                  <span className="tabular-nums">
-                    {formatBDT(invoiceSale.quantity * invoiceSale.rate)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Discount</span>
-                  <span className="tabular-nums">-{formatBDT(invoiceSale.discount)}</span>
-                </div>
-                <div className="flex justify-between font-bold text-sm border-t border-border pt-1.5">
-                  <span>Net Total</span>
-                  <span className="tabular-nums">{formatBDT(invoiceSale.total)}</span>
-                </div>
-                <div className="flex justify-between text-success font-medium">
-                  <span>Paid ({invoiceSale.account})</span>
-                  <span className="tabular-nums">{formatBDT(invoiceSale.paid)}</span>
-                </div>
-                <div className="flex justify-between font-semibold">
-                  <span>Balance Due</span>
-                  <span
-                    className={`tabular-nums ${
-                      invoiceSale.due > 0 ? 'text-peach' : 'text-muted-foreground'
-                    }`}
-                  >
-                    {formatBDT(invoiceSale.due)}
-                  </span>
-                </div>
-              </div>
-
-              {invoiceSale.note && (
+              {slipSale.note && (
                 <p className="text-xs text-muted-foreground border-t border-border pt-2">
-                  Note: {invoiceSale.note}
+                  Note: {slipSale.note}
                 </p>
               )}
+
+              {/* Signatory Footer */}
+              <div className="grid grid-cols-2 gap-6 pt-6 text-xs text-muted-foreground">
+                <div className="border-t border-border pt-1.5 text-center">Dispatched By</div>
+                <div className="border-t border-border pt-1.5 text-center">Received By</div>
+              </div>
             </div>
           )}
 
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setInvoiceSale(null)}>
+            <Button variant="outline" onClick={() => setSlipSale(null)}>
               Close
             </Button>
             <Button
@@ -1035,7 +1191,7 @@ export function SalesPage() {
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
               <Printer className="h-4 w-4 mr-1.5" />
-              Print Invoice
+              Print Slip
             </Button>
           </DialogFooter>
         </DialogContent>

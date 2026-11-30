@@ -7,15 +7,13 @@ import {
   Boxes,
   CheckCheck,
   Download,
-  HandCoins,
   Info,
   Lock,
-  Truck,
-  UserRound,
-  Users,
+  PackageX,
+  ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
-import { exportToPDF, formatBDT, todayISO } from "@/lib/format";
+import { exportToPDF, todayISO } from "@/lib/format";
 import { canAccessPage } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
 import type { AlertCategory, AlertSeverity, PageId } from "@/types/erp";
@@ -23,17 +21,15 @@ import type { AlertCategory, AlertSeverity, PageId } from "@/types/erp";
 type SeverityFilter = "all" | AlertSeverity;
 
 const CATEGORY_META: Record<AlertCategory, { label: string; icon: typeof Boxes }> = {
+  out_of_stock: { label: "Out of Stock", icon: PackageX },
   low_stock: { label: "Low Stock", icon: Boxes },
-  customer_due: { label: "Customer Due", icon: Users },
-  supplier_due: { label: "Supplier Due", icon: Truck },
-  pending_salary: { label: "Pending Salary", icon: UserRound },
-  loan_balance: { label: "Active Loan", icon: HandCoins },
+  high_damage: { label: "High Damage", icon: ShieldAlert },
 };
 
 const SEVERITY_BADGE: Record<AlertSeverity, string> = {
-  critical: "bg-transparent text-destructive",
-  warning: "bg-transparent text-peach",
-  info: "bg-transparent text-foreground",
+  critical: "border-destructive/30 bg-transparent text-destructive",
+  warning: "border-peach/30 bg-transparent text-peach",
+  info: "border-border bg-transparent text-foreground",
 };
 
 export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }) {
@@ -77,34 +73,37 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
             Notifications & Alerts
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Live operational alerts across inventory, receivables, payables, payroll, and loans.
+            Live inventory alerts for out-of-stock SKUs, low-stock reorder limits, and high damage.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
               exportToPDF({
-                filename: `operational-alerts-${todayISO()}`,
-                title: "Operational Alerts & Action Log",
+                filename: `inventory-alerts-${todayISO()}`,
+                title: "Inventory Alerts & Action Log",
                 subtitle: `${filtered.length} alert(s) • ${unreadAlertCount} unread`,
-                headers: ["Severity", "Category", "Alert Title", "Details", "Amount", "Status"],
+                headers: ["Severity", "Category", "Alert Title", "Details", "Status"],
                 rows: filtered.map((a) => [
                   a.severity.toUpperCase(),
                   CATEGORY_META[a.category].label,
                   a.title,
                   a.description,
-                  a.amount !== undefined ? formatBDT(a.amount) : "—",
                   a.read ? "Read" : "Unread",
                 ]),
                 company: state.company,
                 summary: [
                   { label: "Total Alerts", value: String(counts.total) },
                   { label: "Unread", value: String(unreadAlertCount) },
-                  { label: "Critical", value: String(counts.critical), tone: counts.critical > 0 ? "danger" : "success" },
+                  {
+                    label: "Critical",
+                    value: String(counts.critical),
+                    tone: counts.critical > 0 ? "danger" : "success",
+                  },
                 ],
                 orientation: "landscape",
               });
-              toast.success("Opened Operational Alerts PDF");
+              toast.success("Opened Inventory Alerts PDF");
             }}
             className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3.5 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
           >
@@ -182,17 +181,17 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
             className="flex-1 rounded-xl border bg-background px-3 py-1.5 text-xs font-medium outline-none sm:flex-none sm:text-sm"
           >
             <option value="all">All Categories</option>
+            <option value="out_of_stock">Out of Stock</option>
             <option value="low_stock">Low Stock</option>
-            <option value="customer_due">Customer Due</option>
-            <option value="supplier_due">Supplier Due</option>
-            <option value="pending_salary">Pending Salary</option>
-            <option value="loan_balance">Active Loans</option>
+            <option value="high_damage">High Damage</option>
           </select>
 
           <button
             onClick={() => setShowUnreadOnly((v) => !v)}
             className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition sm:text-sm ${
-              showUnreadOnly ? "border-primary bg-transparent text-foreground" : "bg-transparent hover:bg-accent"
+              showUnreadOnly
+                ? "border-primary bg-transparent text-foreground"
+                : "bg-transparent hover:bg-accent"
             }`}
           >
             Unread only
@@ -209,7 +208,7 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
             </div>
             <h3 className="mt-4 text-base font-semibold">All caught up</h3>
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-              No notifications match your current filter.
+              No inventory alerts match your current filter.
             </p>
           </div>
         ) : (
@@ -247,13 +246,13 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <h3 className="text-sm font-semibold sm:text-base">{alert.title}</h3>
                       <span
-                        className={`inline-flex items-center gap-1 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                           SEVERITY_BADGE[alert.severity]
                         }`}
                       >
                         {alert.severity}
                       </span>
-                      <span className="inline-flex items-center gap-1 bg-transparent px-1 py-0.5 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-transparent px-2 py-0.5 text-[11px] text-muted-foreground">
                         <CatIcon className="size-3" />
                         {cat.label}
                       </span>
@@ -265,12 +264,6 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 border-t pt-2.5 sm:shrink-0 sm:border-t-0 sm:pt-0">
-                  {typeof alert.amount === "number" && alert.amount > 0 && (
-                    <span className="bg-transparent px-1.5 py-1 text-xs font-semibold tabular-nums sm:px-2">
-                      {formatBDT(alert.amount)}
-                    </span>
-                  )}
-
                   {!alert.read && (
                     <button
                       onClick={() => {

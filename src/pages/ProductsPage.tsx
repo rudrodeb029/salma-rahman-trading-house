@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Boxes,
+  CheckCircle2,
   Download,
   Edit2,
   Eye,
@@ -10,7 +12,6 @@ import {
   Search,
   Sparkles,
   Trash2,
-  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { exportToPDF, formatBDT, formatCompactBDT, todayISO } from '@/lib/format';
+import { exportToPDF, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
 import type { Product, ProductCategory, ProductUnit } from '@/types/erp';
@@ -60,9 +61,6 @@ interface ProductFormState {
   size: string;
   color: string;
   unit: ProductUnit;
-  purchasePrice: string;
-  wholesalePrice: string;
-  retailPrice: string;
   lowStockLimit: string;
   openingStock: string;
 }
@@ -75,9 +73,6 @@ const EMPTY_FORM: ProductFormState = {
   size: 'L',
   color: 'Black',
   unit: 'piece',
-  purchasePrice: '',
-  wholesalePrice: '',
-  retailPrice: '',
   lowStockLimit: '15',
   openingStock: '0',
 };
@@ -110,10 +105,10 @@ function getCategoryPillClass(category: ProductCategory): string {
 }
 
 export function ProductsPage() {
-  const { state, stockByProductId, addProduct, updateProduct, deleteProduct } = useErp();
+  const { state, stockTotals, stockByProductId, addProduct, updateProduct, deleteProduct } =
+    useErp();
 
   const canEdit = canMutate(state.currentRole, 'products');
-  const isSalesperson = state.currentRole === 'salesperson';
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ProductCategory>('All');
@@ -127,11 +122,6 @@ export function ProductsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
 
   const kpis = useMemo(() => {
-    let totalInventoryValue = 0;
-    let totalRetailValue = 0;
-    let totalUnits = 0;
-    let lowStockCount = 0;
-    let outOfStockCount = 0;
     const categoryCounts: Record<ProductCategory, number> = {
       'T-Shirt': 0,
       Shirt: 0,
@@ -140,30 +130,13 @@ export function ProductsPage() {
 
     for (const product of state.products) {
       categoryCounts[product.category] += 1;
-      const summary = stockByProductId[product.id];
-      const current = summary ? summary.currentStock : product.openingStock;
-      const safeCurrent = Math.max(0, current);
-      totalUnits += safeCurrent;
-      totalInventoryValue += safeCurrent * product.purchasePrice;
-      totalRetailValue += safeCurrent * product.retailPrice;
-      if (current <= 0) {
-        outOfStockCount += 1;
-        lowStockCount += 1;
-      } else if (current <= product.lowStockLimit) {
-        lowStockCount += 1;
-      }
     }
 
     return {
       totalSkus: state.products.length,
       categoryCounts,
-      totalInventoryValue,
-      totalRetailValue,
-      totalUnits,
-      lowStockCount,
-      outOfStockCount,
     };
-  }, [state.products, stockByProductId]);
+  }, [state.products]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -210,9 +183,6 @@ export function ProductsPage() {
       size: product.size,
       color: product.color,
       unit: product.unit,
-      purchasePrice: String(product.purchasePrice),
-      wholesalePrice: String(product.wholesalePrice),
-      retailPrice: String(product.retailPrice),
       lowStockLimit: String(product.lowStockLimit),
       openingStock: String(product.openingStock),
     });
@@ -251,25 +221,16 @@ export function ProductsPage() {
       return;
     }
 
-    const purchasePrice = Number(form.purchasePrice);
-    const wholesalePrice = Number(form.wholesalePrice);
-    const retailPrice = Number(form.retailPrice);
     const lowStockLimit = Number(form.lowStockLimit);
     const openingStock = Number(form.openingStock);
 
     if (
-      !Number.isFinite(purchasePrice) ||
-      purchasePrice < 0 ||
-      !Number.isFinite(wholesalePrice) ||
-      wholesalePrice < 0 ||
-      !Number.isFinite(retailPrice) ||
-      retailPrice < 0 ||
       !Number.isFinite(lowStockLimit) ||
       lowStockLimit < 0 ||
       !Number.isFinite(openingStock) ||
       openingStock < 0
     ) {
-      setFormError('Prices, low stock limit, and opening stock must be valid non-negative numbers.');
+      setFormError('Opening stock and low stock limit must be valid non-negative numbers.');
       return;
     }
 
@@ -281,9 +242,6 @@ export function ProductsPage() {
       size,
       color,
       unit: form.unit,
-      purchasePrice,
-      wholesalePrice,
-      retailPrice,
       lowStockLimit,
       openingStock,
     };
@@ -307,89 +265,64 @@ export function ProductsPage() {
     setDeleteTarget(null);
   };
 
-  const handleExportCSV = () => {
-    const headers = isSalesperson
-      ? [
-          'Code',
-          'Name',
-          'Brand',
-          'Category',
-          'Size',
-          'Color',
-          'Unit',
-          'Wholesale Price (BDT)',
-          'Retail Price (BDT)',
-          'Current Stock',
-          'Low Stock Limit',
-          'Status',
-        ]
-      : [
-          'Code',
-          'Name',
-          'Brand',
-          'Category',
-          'Size',
-          'Color',
-          'Unit',
-          'Purchase Price (BDT)',
-          'Wholesale Price (BDT)',
-          'Retail Price (BDT)',
-          'Current Stock',
-          'Low Stock Limit',
-          'Status',
-        ];
+  const handleExportPDF = () => {
+    const headers = [
+      'Code',
+      'Product',
+      'Brand',
+      'Category',
+      'Size',
+      'Color',
+      'Unit',
+      'Opening Stock',
+      'Current Stock',
+      'Low Limit',
+      'Status',
+    ];
 
     const rows = filteredProducts.map((p) => {
       const summary = stockByProductId[p.id];
       const current = summary ? summary.currentStock : p.openingStock;
-      const status = current <= 0 ? 'Out of Stock' : current <= p.lowStockLimit ? 'Low Stock' : 'In Stock';
-      return isSalesperson
-        ? [
-            p.code,
-            p.name,
-            p.brand,
-            p.category,
-            p.size,
-            p.color,
-            p.unit,
-            p.wholesalePrice,
-            p.retailPrice,
-            current,
-            p.lowStockLimit,
-            status,
-          ]
-        : [
-            p.code,
-            p.name,
-            p.brand,
-            p.category,
-            p.size,
-            p.color,
-            p.unit,
-            p.purchasePrice,
-            p.wholesalePrice,
-            p.retailPrice,
-            current,
-            p.lowStockLimit,
-            status,
-          ];
+      const status =
+        current <= 0 ? 'Out of Stock' : current <= p.lowStockLimit ? 'Low Stock' : 'Healthy';
+      return [
+        p.code,
+        p.name,
+        p.brand,
+        p.category,
+        p.size,
+        p.color,
+        p.unit,
+        p.openingStock,
+        current,
+        p.lowStockLimit,
+        status,
+      ];
     });
 
     exportToPDF({
       filename: `products-catalog-${todayISO()}`,
-      title: 'Products & SKU Catalog',
+      title: 'Products & SKU Stock Catalog',
       subtitle: `${rows.length} garment SKU variant(s) • Each size & color tracked independently`,
       headers,
       rows,
       company: state.company,
       summary: [
         { label: 'Total SKUs', value: String(kpis.totalSkus) },
-        { label: 'Total Units', value: `${kpis.totalUnits.toLocaleString('en-IN')} pcs` },
         {
-          label: isSalesperson ? 'Catalog Retail Value' : 'Inventory Value',
-          value: formatBDT(isSalesperson ? kpis.totalRetailValue : kpis.totalInventoryValue),
+          label: 'Total Stock On Hand',
+          value: `${stockTotals.currentStock.toLocaleString('en-IN')} pcs`,
         },
-        { label: 'Low Stock SKUs', value: String(kpis.lowStockCount), tone: kpis.lowStockCount > 0 ? 'danger' : 'success' },
+        {
+          label: 'Low Stock SKUs',
+          value: String(stockTotals.lowStockCount),
+          tone: stockTotals.lowStockCount > 0 ? 'danger' : 'success',
+        },
+        {
+          label: 'Out of Stock',
+          value: String(stockTotals.outOfStockCount),
+          tone: stockTotals.outOfStockCount > 0 ? 'danger' : 'success',
+        },
       ],
       orientation: 'landscape',
     });
@@ -412,7 +345,7 @@ export function ProductsPage() {
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <Button
             variant="outline"
-            onClick={handleExportCSV}
+            onClick={handleExportPDF}
             className="h-9 rounded-full border-border bg-card px-3.5 text-xs hover:bg-accent sm:px-4 sm:text-sm"
           >
             <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -435,97 +368,97 @@ export function ProductsPage() {
         <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900 sm:items-center sm:gap-3 sm:px-4 sm:py-3 sm:text-sm">
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 sm:mt-0" />
           <span>
-            <strong className="font-semibold">View-only catalog mode:</strong> Salesperson access displays
-            wholesale/retail prices and live stock availability. Purchase costs and catalog edits are restricted.
+            <strong className="font-semibold">View-only catalog mode:</strong> Salesperson access
+            displays garment SKUs and live stock availability. Catalog edits are restricted to
+            Owner and Manager roles.
           </span>
         </div>
       )}
 
       {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <div className="card-surface min-w-0 p-3.5 sm:p-5">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
+            <span className="truncate text-xs font-medium text-muted-foreground">
               Total SKUs
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground sm:h-9 sm:w-9">
               <Package className="h-4 w-4" />
             </span>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
-            <span className="truncate text-lg font-semibold tracking-tight tabular-nums text-foreground sm:text-2xl">
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="truncate text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
               {kpis.totalSkus}
             </span>
-            <span className="text-[11px] text-muted-foreground sm:text-xs">variants</span>
           </div>
         </div>
 
-        <div className="card-surface min-w-0 p-3.5 sm:p-5">
+        <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
+            <span className="truncate text-xs font-medium text-muted-foreground">
               Categories
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground sm:h-9 sm:w-9">
               <Layers className="h-4 w-4" />
             </span>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
-            <span className="truncate text-lg font-semibold tracking-tight tabular-nums text-foreground sm:text-2xl">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="truncate text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
               3
             </span>
-            <span className="text-[11px] text-muted-foreground sm:text-xs">lines</span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px] font-medium sm:gap-1.5 sm:text-[11px]">
-            <span className="rounded-full bg-lime-soft px-2 py-0.5 text-foreground">
-              T-Shirt: {kpis.categoryCounts['T-Shirt']}
-            </span>
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-foreground">
-              Shirt: {kpis.categoryCounts.Shirt}
-            </span>
-            <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach">
-              Pant: {kpis.categoryCounts.Pant}
-            </span>
+            <div className="flex flex-wrap items-center gap-1 text-[10px] font-medium">
+              <span className="rounded-full bg-lime-soft px-2 py-0.5 text-foreground">
+                T-Shirt: {kpis.categoryCounts['T-Shirt']}
+              </span>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-foreground">
+                Shirt: {kpis.categoryCounts.Shirt}
+              </span>
+              <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach">
+                Pant: {kpis.categoryCounts.Pant}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="card-surface min-w-0 p-3.5 sm:p-5">
+        <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-              {isSalesperson ? 'Retail Value' : 'Inventory Value'}
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              Total Stock On Hand
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success sm:h-9 sm:w-9">
-              <Wallet className="h-4 w-4" />
+              <Boxes className="h-4 w-4" />
             </span>
           </div>
-          <div className="mt-2.5 flex items-baseline gap-2 sm:mt-3">
-            <span className="truncate text-lg font-semibold tracking-tight tabular-nums text-foreground sm:text-2xl">
-              {formatCompactBDT(isSalesperson ? kpis.totalRetailValue : kpis.totalInventoryValue)}
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="truncate text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
+              {stockTotals.currentStock.toLocaleString('en-IN')} pcs
             </span>
           </div>
         </div>
 
-        <div className="card-surface min-w-0 p-3.5 sm:p-5">
+        <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
+            <span className="truncate text-xs font-medium text-muted-foreground">
               Low Stock SKUs
             </span>
             <span
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${
-                kpis.lowStockCount > 0 ? 'bg-peach-soft text-peach' : 'bg-lime-soft text-success'
+                stockTotals.lowStockCount > 0
+                  ? 'bg-peach-soft text-peach'
+                  : 'bg-lime-soft text-success'
               }`}
             >
               <AlertTriangle className="h-4 w-4" />
             </span>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
+          <div className="mt-3 flex items-baseline gap-2">
             <span
-              className={`truncate text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${
-                kpis.lowStockCount > 0 ? 'text-peach' : 'text-success'
+              className={`truncate text-xl font-bold tracking-tight tabular-nums sm:text-2xl ${
+                stockTotals.lowStockCount > 0 ? 'text-peach' : 'text-success'
               }`}
             >
-              {kpis.lowStockCount}
+              {stockTotals.lowStockCount}
             </span>
-            <span className="text-[11px] text-muted-foreground sm:text-xs">below limit</span>
           </div>
         </div>
       </div>
@@ -575,9 +508,9 @@ export function ProductsPage() {
             >
               <AlertTriangle className="h-3.5 w-3.5" />
               Low Stock Only
-              {kpis.lowStockCount > 0 && (
+              {stockTotals.lowStockCount > 0 && (
                 <span className="ml-0.5 rounded-full bg-peach/15 px-1.5 py-0.2 text-[10px] font-semibold">
-                  {kpis.lowStockCount}
+                  {stockTotals.lowStockCount}
                 </span>
               )}
             </button>
@@ -586,7 +519,7 @@ export function ProductsPage() {
 
         {/* SKU Table */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[840px] border-collapse text-left text-xs sm:text-sm">
+          <table className="w-full min-w-[780px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
                 <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Code</th>
@@ -594,10 +527,9 @@ export function ProductsPage() {
                 <th className="px-3 py-3 sm:px-4 sm:py-3.5">Category</th>
                 <th className="px-3 py-3 sm:px-4 sm:py-3.5">Size &amp; Color</th>
                 <th className="px-2.5 py-3 sm:px-3 sm:py-3.5">Unit</th>
-                {!isSalesperson && <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Purchase</th>}
-                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Wholesale</th>
-                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Retail</th>
-                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Stock / Limit</th>
+                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Opening Stock</th>
+                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Current Stock</th>
+                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Low Limit</th>
                 <th className="px-3 py-3 sm:px-4 sm:py-3.5">Status</th>
                 {canEdit && <th className="px-3.5 py-3 text-right sm:px-5 sm:py-3.5">Actions</th>}
               </tr>
@@ -606,7 +538,7 @@ export function ProductsPage() {
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canEdit ? (isSalesperson ? 10 : 11) : isSalesperson ? 9 : 10}
+                    colSpan={canEdit ? 10 : 9}
                     className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                   >
                     <Package className="mx-auto mb-2 h-8 w-8 opacity-40" />
@@ -620,14 +552,11 @@ export function ProductsPage() {
                 filteredProducts.map((product) => {
                   const summary = stockByProductId[product.id];
                   const currentStock = summary ? summary.currentStock : product.openingStock;
-                  const isOut = currentStock <= 0;
-                  const isLow = !isOut && currentStock <= product.lowStockLimit;
+                  const isOut = summary ? summary.isOutOfStock : currentStock <= 0;
+                  const isLow = !isOut && (summary ? summary.isLowStock : currentStock <= product.lowStockLimit);
 
                   return (
-                    <tr
-                      key={product.id}
-                      className="transition-colors hover:bg-secondary/35"
-                    >
+                    <tr key={product.id} className="transition-colors hover:bg-secondary/35">
                       <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
                         <span className="inline-flex rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:py-1 sm:text-xs">
                           {product.code}
@@ -635,7 +564,9 @@ export function ProductsPage() {
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <div className="font-medium text-foreground">{product.name}</div>
-                        <div className="text-[11px] text-muted-foreground sm:text-xs">{product.brand}</div>
+                        <div className="text-[11px] text-muted-foreground sm:text-xs">
+                          {product.brand}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <span
@@ -653,7 +584,9 @@ export function ProductsPage() {
                           </span>
                           <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-secondary/50 px-1.5 py-0.5 text-[11px] text-foreground sm:gap-1.5 sm:px-2 sm:text-xs">
                             <span
-                              className={`h-2 w-2 rounded-full sm:h-2.5 sm:w-2.5 ${getColorDotClass(product.color)}`}
+                              className={`h-2 w-2 rounded-full sm:h-2.5 sm:w-2.5 ${getColorDotClass(
+                                product.color,
+                              )}`}
                             />
                             {product.color}
                           </span>
@@ -664,16 +597,8 @@ export function ProductsPage() {
                           {product.unit}
                         </span>
                       </td>
-                      {!isSalesperson && (
-                        <td className="px-3 py-2.5 text-right align-middle font-medium tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
-                          {formatBDT(product.purchasePrice)}
-                        </td>
-                      )}
-                      <td className="px-3 py-2.5 text-right align-middle font-medium tabular-nums text-foreground sm:px-4 sm:py-3.5">
-                        {formatBDT(product.wholesalePrice)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right align-middle font-semibold tabular-nums text-foreground sm:px-4 sm:py-3.5">
-                        {formatBDT(product.retailPrice)}
+                      <td className="px-3 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
+                        {product.openingStock}
                       </td>
                       <td className="px-3 py-2.5 text-right align-middle tabular-nums sm:px-4 sm:py-3.5">
                         <span
@@ -687,10 +612,9 @@ export function ProductsPage() {
                         >
                           {currentStock}
                         </span>
-                        <span className="text-[11px] text-muted-foreground sm:text-xs">
-                          {' '}
-                          / {product.lowStockLimit}
-                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
+                        {product.lowStockLimit}
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         {isOut ? (
@@ -700,13 +624,13 @@ export function ProductsPage() {
                           </span>
                         ) : isLow ? (
                           <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-medium text-peach sm:px-2.5 sm:py-1 sm:text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-peach" />
+                            <AlertTriangle className="h-3 w-3" />
                             Low Stock
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium text-success sm:px-2.5 sm:py-1 sm:text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                            In Stock
+                            <CheckCircle2 className="h-3 w-3" />
+                            Healthy
                           </span>
                         )}
                       </td>
@@ -747,9 +671,7 @@ export function ProductsPage() {
             Showing <strong className="text-foreground">{filteredProducts.length}</strong> of{' '}
             <strong className="text-foreground">{state.products.length}</strong> product SKUs
           </span>
-          <span>
-            All prices in BDT (৳) · Stock computed live from purchases, sales, returns &amp; damages
-          </span>
+          <span>Stock computed live from Stock In, Stock Out, Returns &amp; Damages</span>
         </div>
       </div>
 
@@ -761,12 +683,13 @@ export function ProductsPage() {
               {editingProduct ? `Edit Product SKU (${editingProduct.code})` : 'Add New Product SKU'}
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
-              Define a garment variant with its own size, color, pricing tiers, and low-stock threshold.
+              Define a garment variant with its own size, color, opening quantity, and low-stock
+              threshold.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSave} className="space-y-5">
-            {/* Quick PDF Product Presets */}
+            {/* Quick Garment Presets */}
             <div className="rounded-2xl border border-border/80 bg-secondary/40 p-3.5">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 text-success" />
@@ -914,68 +837,7 @@ export function ProductsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-purchase">Purchase Price (৳) *</Label>
-                <Input
-                  id="sku-purchase"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={form.purchasePrice}
-                  onChange={(e) => setForm((f) => ({ ...f, purchasePrice: e.target.value }))}
-                  placeholder="0"
-                  className="rounded-xl tabular-nums"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-wholesale">Wholesale Price (৳) *</Label>
-                <Input
-                  id="sku-wholesale"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={form.wholesalePrice}
-                  onChange={(e) => setForm((f) => ({ ...f, wholesalePrice: e.target.value }))}
-                  placeholder="0"
-                  className="rounded-xl tabular-nums"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-retail">Retail Price (৳) *</Label>
-                <Input
-                  id="sku-retail"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={form.retailPrice}
-                  onChange={(e) => setForm((f) => ({ ...f, retailPrice: e.target.value }))}
-                  placeholder="0"
-                  className="rounded-xl tabular-nums"
-                  required
-                />
-              </div>
-            </div>
-
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-low-limit">Low Stock Alert Limit *</Label>
-                <Input
-                  id="sku-low-limit"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={form.lowStockLimit}
-                  onChange={(e) => setForm((f) => ({ ...f, lowStockLimit: e.target.value }))}
-                  className="rounded-xl tabular-nums"
-                  required
-                />
-              </div>
-
               <div className="space-y-1.5">
                 <Label htmlFor="sku-opening">Opening Stock (pieces) *</Label>
                 <Input
@@ -985,6 +847,20 @@ export function ProductsPage() {
                   step="1"
                   value={form.openingStock}
                   onChange={(e) => setForm((f) => ({ ...f, openingStock: e.target.value }))}
+                  className="rounded-xl tabular-nums"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="sku-low-limit">Low Stock Alert Limit *</Label>
+                <Input
+                  id="sku-low-limit"
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={form.lowStockLimit}
+                  onChange={(e) => setForm((f) => ({ ...f, lowStockLimit: e.target.value }))}
                   className="rounded-xl tabular-nums"
                   required
                 />
@@ -1012,7 +888,9 @@ export function ProductsPage() {
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-md sm:p-6">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold sm:text-lg">Delete Product SKU?</DialogTitle>
+            <DialogTitle className="text-base font-semibold sm:text-lg">
+              Delete Product SKU?
+            </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
               Are you sure you want to remove{' '}
               <strong className="text-foreground">

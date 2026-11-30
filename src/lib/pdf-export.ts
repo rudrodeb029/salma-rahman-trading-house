@@ -22,20 +22,15 @@ const DEFAULT_COMPANY: CompanySetup = {
   tagline: 'Trading House',
   logoText: 'SRTH',
   logoDataUrl: '/company-logo.png',
-  currency: 'BDT',
-  openingCash: 0,
-  openingBank: 0,
-  openingBkash: 0,
-  openingNagad: 0,
-  address: 'House 14, Road 6, Islampur Garments Market, Dhaka-1100',
-  phone: '+880 1711-000000',
+  address: 'Shop #14-15, Noor Mansion, Islampur Road, Dhaka-1100',
+  phone: '+880 1711-842910',
 };
 
 function resolveCompany(explicit?: CompanySetup): CompanySetup {
   if (explicit) return explicit;
   if (typeof window !== 'undefined') {
     try {
-      const raw = window.localStorage.getItem('srth_erp_v1');
+      const raw = window.localStorage.getItem('srth_stock_v1');
       if (raw) {
         const parsed = JSON.parse(raw) as { company?: CompanySetup };
         if (parsed?.company?.name) return parsed.company;
@@ -57,12 +52,12 @@ function escapeHtml(value: string | number | null | undefined): string {
 }
 
 function isNumericColumn(header: string, colIndex: number, rows: (string | number)[][]): boolean {
-  if (/(bdt|amount|price|rate|total|paid|due|balance|cost|salary|basic|overtime|bonus|advance|deduction|qty|quantity|stock|opening|purchased|sold|returned|damaged|units|pcs|hours|%|value|discount|principal|interest|in|out|profit|sales)/i.test(header)) {
+  if (/(qty|quantity|stock|opening|purchased|sold|returned|damaged|units|pcs|dozen|limit|count|movement|transactions|%|in|out)/i.test(header)) {
     return true;
   }
   const sample = rows.slice(0, 6).map((r) => r[colIndex]).filter((v) => v !== '' && v !== '—' && v !== undefined);
   if (sample.length === 0) return false;
-  return sample.every((v) => typeof v === 'number' || /^[+\-−]?৳?[\d,.]+(%|\s*pcs|\s*h)?$/i.test(String(v).trim()));
+  return sample.every((v) => typeof v === 'number' || /^[+\-−]?[\d,.]+(%|\s*pcs|\s*doz|\s*units)?$/i.test(String(v).trim()));
 }
 
 function formatGeneratedTimestamp(): string {
@@ -478,7 +473,7 @@ export function exportToPDF(options: PdfExportOptions): void {
     <div class="signatures">
       <div class="sig-box">
         <div class="sig-title">Prepared By</div>
-        <div class="sig-sub">Accounts / Operations</div>
+        <div class="sig-sub">Inventory / Operations</div>
       </div>
       <div class="sig-box">
         <div class="sig-title">Checked By</div>
@@ -491,7 +486,7 @@ export function exportToPDF(options: PdfExportOptions): void {
     </div>
 
     <footer class="doc-footer">
-      <span>${escapeHtml(company.name)} &mdash; Official Business Management Report</span>
+      <span>${escapeHtml(company.name)} &mdash; Official Inventory &amp; Stock Report</span>
       <span>Printed ${escapeHtml(generatedAt)}</span>
     </footer>
   </div>

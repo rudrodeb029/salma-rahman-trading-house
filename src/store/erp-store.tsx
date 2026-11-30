@@ -2,41 +2,27 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createSeedState } from '@/data/seed';
 import {
   calcAlerts,
-  calcCashLedger,
-  calcFinancialSummary,
-  calcNetSalary,
-  calcPartyAccount,
+  calcPartyStockSummary,
   calcProductStock,
+  calcStockTotals,
 } from '@/lib/calculations';
 import type {
   AlertItem,
-  AttendanceRecord,
-  CashEntry,
-  CashLedgerSummary,
   CompanySetup,
   DamageEntry,
   ErpState,
-  Expense,
-  FinancialSummary,
-  Loan,
-  LoanInstallment,
-  OtherIncome,
-  OwnerTransaction,
   Party,
-  PartyAccountSummary,
-  PartyPayment,
-  PaymentAccount,
+  PartyStockSummary,
   Product,
   ProductStockSummary,
   Purchase,
   ReturnEntry,
   Role,
   Sale,
-  SalaryRecord,
-  StaffMember,
+  StockTotals,
 } from '@/types/erp';
 
-const STORAGE_KEY = 'srth_erp_v1';
+const STORAGE_KEY = 'srth_stock_v1';
 
 function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -46,12 +32,11 @@ export interface ErpContextValue {
   state: ErpState;
   hydrated: boolean;
   // Derived selectors
-  financialSummary: FinancialSummary;
-  cashLedger: CashLedgerSummary;
+  stockTotals: StockTotals;
   alerts: AlertItem[];
   unreadAlertCount: number;
   stockByProductId: Record<string, ProductStockSummary>;
-  partyAccountsById: Record<string, PartyAccountSummary>;
+  partyStatsById: Record<string, PartyStockSummary>;
   // Actions
   updateCompany: (patch: Partial<CompanySetup>) => void;
   setRole: (role: Role) => void;
@@ -63,22 +48,11 @@ export interface ErpContextValue {
   addSale: (input: Omit<Sale, 'id'>) => Sale;
   deleteSale: (id: string) => void;
   addReturn: (input: Omit<ReturnEntry, 'id'>) => ReturnEntry;
+  deleteReturn: (id: string) => void;
   addDamage: (input: Omit<DamageEntry, 'id'>) => DamageEntry;
-  addExpense: (input: Omit<Expense, 'id'>) => Expense;
-  deleteExpense: (id: string) => void;
-  addOtherIncome: (input: Omit<OtherIncome, 'id'>) => OtherIncome;
-  addManualCashEntry: (input: Omit<CashEntry, 'id'>) => CashEntry;
+  deleteDamage: (id: string) => void;
   addParty: (input: Omit<Party, 'id'>) => Party;
   updateParty: (id: string, patch: Partial<Omit<Party, 'id'>>) => void;
-  recordPartyPayment: (input: Omit<PartyPayment, 'id'>) => PartyPayment;
-  addStaff: (input: Omit<StaffMember, 'id'>) => StaffMember;
-  updateStaff: (id: string, patch: Partial<Omit<StaffMember, 'id'>>) => void;
-  markAttendance: (input: Omit<AttendanceRecord, 'id'>) => AttendanceRecord;
-  upsertSalary: (input: Omit<SalaryRecord, 'id' | 'netSalary'> & { id?: string | undefined }) => SalaryRecord;
-  markSalaryPaid: (salaryId: string, paymentDate: string, account?: PaymentAccount) => void;
-  addOwnerTransaction: (input: Omit<OwnerTransaction, 'id'>) => OwnerTransaction;
-  addLoan: (input: Omit<Loan, 'id'>) => Loan;
-  addLoanInstallment: (input: Omit<LoanInstallment, 'id'>) => LoanInstallment;
   markNotificationRead: (alertId: string) => void;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
@@ -98,21 +72,9 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ErpState>;
         if (parsed && typeof parsed === 'object' && parsed.company && Array.isArray(parsed.products)) {
-          const seed = createSeedState();
-          const mergedCompany = { ...seed.company, ...parsed.company };
-          if (mergedCompany.name === 'Salma Rahman Trading House') {
-            mergedCompany.name = seed.company.name;
-          }
-          if (mergedCompany.tagline === 'Wholesale & Retail Garments Trading House') {
-            mergedCompany.tagline = seed.company.tagline;
-          }
-          if (!mergedCompany.logoDataUrl) {
-            mergedCompany.logoDataUrl = seed.company.logoDataUrl;
-          }
           setState({
-            ...seed,
+            ...createSeedState(),
             ...parsed,
-            company: mergedCompany,
           });
         }
       }
@@ -197,35 +159,24 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     return created;
   }, []);
 
+  const deleteReturn = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      returns: prev.returns.filter((r) => r.id !== id),
+    }));
+  }, []);
+
   const addDamage = useCallback((input: Omit<DamageEntry, 'id'>): DamageEntry => {
     const created: DamageEntry = { ...input, id: createId('dmg') };
     setState((prev) => ({ ...prev, damages: [created, ...prev.damages] }));
     return created;
   }, []);
 
-  const addExpense = useCallback((input: Omit<Expense, 'id'>): Expense => {
-    const created: Expense = { ...input, id: createId('exp') };
-    setState((prev) => ({ ...prev, expenses: [created, ...prev.expenses] }));
-    return created;
-  }, []);
-
-  const deleteExpense = useCallback((id: string) => {
+  const deleteDamage = useCallback((id: string) => {
     setState((prev) => ({
       ...prev,
-      expenses: prev.expenses.filter((e) => e.id !== id),
+      damages: prev.damages.filter((d) => d.id !== id),
     }));
-  }, []);
-
-  const addOtherIncome = useCallback((input: Omit<OtherIncome, 'id'>): OtherIncome => {
-    const created: OtherIncome = { ...input, id: createId('inc') };
-    setState((prev) => ({ ...prev, otherIncomes: [created, ...prev.otherIncomes] }));
-    return created;
-  }, []);
-
-  const addManualCashEntry = useCallback((input: Omit<CashEntry, 'id'>): CashEntry => {
-    const created: CashEntry = { ...input, id: createId('ce') };
-    setState((prev) => ({ ...prev, cashEntries: [created, ...prev.cashEntries] }));
-    return created;
   }, []);
 
   const addParty = useCallback((input: Omit<Party, 'id'>): Party => {
@@ -243,124 +194,6 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       parties: prev.parties.map((p) => (p.id === id ? { ...p, ...patch } : p)),
     }));
   }, []);
-
-  const recordPartyPayment = useCallback((input: Omit<PartyPayment, 'id'>): PartyPayment => {
-    const created: PartyPayment = { ...input, id: createId('pp') };
-    setState((prev) => ({ ...prev, partyPayments: [created, ...prev.partyPayments] }));
-    return created;
-  }, []);
-
-  const addStaff = useCallback((input: Omit<StaffMember, 'id'>): StaffMember => {
-    const created: StaffMember = { ...input, id: createId('stf') };
-    setState((prev) => ({ ...prev, staff: [...prev.staff, created] }));
-    return created;
-  }, []);
-
-  const updateStaff = useCallback((id: string, patch: Partial<Omit<StaffMember, 'id'>>) => {
-    setState((prev) => ({
-      ...prev,
-      staff: prev.staff.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-    }));
-  }, []);
-
-  const markAttendance = useCallback((input: Omit<AttendanceRecord, 'id'>): AttendanceRecord => {
-    const record: AttendanceRecord = { ...input, id: createId('att') };
-    setState((prev) => {
-      const existingIdx = prev.attendance.findIndex(
-        (a) => a.staffId === input.staffId && a.date === input.date,
-      );
-      if (existingIdx >= 0) {
-        const existing = prev.attendance[existingIdx];
-        const updated = [...prev.attendance];
-        updated[existingIdx] = { ...record, id: existing?.id ?? record.id };
-        return { ...prev, attendance: updated };
-      }
-      return { ...prev, attendance: [record, ...prev.attendance] };
-    });
-    return record;
-  }, []);
-
-  const upsertSalary = useCallback(
-    (input: Omit<SalaryRecord, 'id' | 'netSalary'> & { id?: string | undefined }): SalaryRecord => {
-      const netSalary = calcNetSalary({
-        basic: input.basic,
-        overtime: input.overtime,
-        bonus: input.bonus,
-        advanceTaken: input.advanceTaken,
-        deductions: input.deductions,
-      });
-      const record: SalaryRecord = {
-        ...input,
-        id: input.id ?? createId('salr'),
-        netSalary,
-      };
-      setState((prev) => {
-        const idx = prev.salaries.findIndex(
-          (s) =>
-            (input.id && s.id === input.id) ||
-            (s.staffId === input.staffId && s.month === input.month),
-        );
-        if (idx >= 0) {
-          const existing = prev.salaries[idx];
-          const updated = [...prev.salaries];
-          updated[idx] = { ...record, id: existing?.id ?? record.id };
-          return { ...prev, salaries: updated };
-        }
-        return { ...prev, salaries: [record, ...prev.salaries] };
-      });
-      return record;
-    },
-    [],
-  );
-
-  const markSalaryPaid = useCallback(
-    (salaryId: string, paymentDate: string, account?: PaymentAccount) => {
-      setState((prev) => ({
-        ...prev,
-        salaries: prev.salaries.map((s) =>
-          s.id === salaryId
-            ? {
-                ...s,
-                status: 'paid',
-                paymentDate,
-                account: account ?? s.account,
-              }
-            : s,
-        ),
-      }));
-    },
-    [],
-  );
-
-  const addOwnerTransaction = useCallback(
-    (input: Omit<OwnerTransaction, 'id'>): OwnerTransaction => {
-      const created: OwnerTransaction = { ...input, id: createId('ot') };
-      setState((prev) => ({
-        ...prev,
-        ownerTransactions: [created, ...prev.ownerTransactions],
-      }));
-      return created;
-    },
-    [],
-  );
-
-  const addLoan = useCallback((input: Omit<Loan, 'id'>): Loan => {
-    const created: Loan = { ...input, id: createId('loan') };
-    setState((prev) => ({ ...prev, loans: [created, ...prev.loans] }));
-    return created;
-  }, []);
-
-  const addLoanInstallment = useCallback(
-    (input: Omit<LoanInstallment, 'id'>): LoanInstallment => {
-      const created: LoanInstallment = { ...input, id: createId('li') };
-      setState((prev) => ({
-        ...prev,
-        loanInstallments: [created, ...prev.loanInstallments],
-      }));
-      return created;
-    },
-    [],
-  );
 
   const markNotificationRead = useCallback((alertId: string) => {
     setState((prev) => {
@@ -392,8 +225,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const financialSummary = useMemo(() => calcFinancialSummary(state), [state]);
-  const cashLedger = useMemo(() => calcCashLedger(state), [state]);
+  const stockTotals = useMemo(() => calcStockTotals(state), [state]);
   const alerts = useMemo(() => calcAlerts(state), [state]);
   const unreadAlertCount = useMemo(
     () => alerts.filter((a) => !a.read).length,
@@ -414,10 +246,10 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     return map;
   }, [state.products, state.purchases, state.sales, state.returns, state.damages]);
 
-  const partyAccountsById = useMemo(() => {
-    const map: Record<string, PartyAccountSummary> = {};
+  const partyStatsById = useMemo(() => {
+    const map: Record<string, PartyStockSummary> = {};
     for (const party of state.parties) {
-      map[party.id] = calcPartyAccount(party, state);
+      map[party.id] = calcPartyStockSummary(party, state);
     }
     return map;
   }, [state]);
@@ -426,12 +258,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     () => ({
       state,
       hydrated,
-      financialSummary,
-      cashLedger,
+      stockTotals,
       alerts,
       unreadAlertCount,
       stockByProductId,
-      partyAccountsById,
+      partyStatsById,
       updateCompany,
       setRole,
       addProduct,
@@ -442,22 +273,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       addSale,
       deleteSale,
       addReturn,
+      deleteReturn,
       addDamage,
-      addExpense,
-      deleteExpense,
-      addOtherIncome,
-      addManualCashEntry,
+      deleteDamage,
       addParty,
       updateParty,
-      recordPartyPayment,
-      addStaff,
-      updateStaff,
-      markAttendance,
-      upsertSalary,
-      markSalaryPaid,
-      addOwnerTransaction,
-      addLoan,
-      addLoanInstallment,
       markNotificationRead,
       markAllNotificationsRead,
       resetDemoData,
@@ -465,12 +285,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       hydrated,
-      financialSummary,
-      cashLedger,
+      stockTotals,
       alerts,
       unreadAlertCount,
       stockByProductId,
-      partyAccountsById,
+      partyStatsById,
       updateCompany,
       setRole,
       addProduct,
@@ -481,22 +300,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       addSale,
       deleteSale,
       addReturn,
+      deleteReturn,
       addDamage,
-      addExpense,
-      deleteExpense,
-      addOtherIncome,
-      addManualCashEntry,
+      deleteDamage,
       addParty,
       updateParty,
-      recordPartyPayment,
-      addStaff,
-      updateStaff,
-      markAttendance,
-      upsertSalary,
-      markSalaryPaid,
-      addOwnerTransaction,
-      addLoan,
-      addLoanInstallment,
       markNotificationRead,
       markAllNotificationsRead,
       resetDemoData,

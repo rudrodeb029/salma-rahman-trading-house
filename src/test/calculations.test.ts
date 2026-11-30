@@ -2,28 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { createSeedState } from '@/data/seed';
 import {
   calcAlerts,
-  calcBestSellingProducts,
-  calcCashLedger,
-  calcFinancialSummary,
-  calcNetSalary,
-  calcPartyAccount,
+  calcBestMovingProducts,
+  calcCourierSummary,
+  calcDailyTotalsByDate,
+  calcPartyStockSummary,
   calcProductStock,
+  calcStockPeriodSummary,
+  calcStockTotals,
 } from '@/lib/calculations';
-import { formatBDT, formatCompactBDT, formatDate } from '@/lib/format';
-import { canAccessPage, canMutate, canViewProfit, getAllowedPages } from '@/lib/rbac';
-import type { ErpState, Product } from '@/types/erp';
+import { canAccessPage, canMutate, getAllowedPages, getRoleMeta } from '@/lib/rbac';
+import { COURIER_PRESETS, type ErpState, type Product } from '@/types/erp';
 
 function createEmptyState(): ErpState {
   return {
     company: {
-      name: 'Test House',
-      tagline: 'Test',
-      logoText: 'TH',
-      currency: 'BDT',
-      openingCash: 100000,
-      openingBank: 200000,
-      openingBkash: 50000,
-      openingNagad: 25000,
+      name: 'Salma Rahman',
+      tagline: 'Trading House',
+      logoText: 'SRTH',
+      logoDataUrl: '/company-logo.png',
       address: 'Dhaka',
       phone: '01700000000',
     },
@@ -33,23 +29,13 @@ function createEmptyState(): ErpState {
     sales: [],
     returns: [],
     damages: [],
-    expenses: [],
-    otherIncomes: [],
-    cashEntries: [],
     parties: [],
-    partyPayments: [],
-    staff: [],
-    attendance: [],
-    salaries: [],
-    ownerTransactions: [],
-    loans: [],
-    loanInstallments: [],
     readNotificationIds: [],
   };
 }
 
-describe('Core ERP Formulas (PDF Spec)', () => {
-  it('Formula 4: calculates Current Stock = Opening + Purchased - Sold + Sales Return - Purchase Return - Damaged', () => {
+describe('Pure Product & Stock Calculations', () => {
+  it('calcProductStock computes Opening + Stock In - Stock Out + Customer Return - Supplier Return - Damaged', () => {
     const product: Product = {
       id: 'p1',
       code: 'TS-01',
@@ -59,9 +45,6 @@ describe('Core ERP Formulas (PDF Spec)', () => {
       size: 'L',
       color: 'Black',
       unit: 'piece',
-      purchasePrice: 200,
-      wholesalePrice: 300,
-      retailPrice: 400,
       lowStockLimit: 20,
       openingStock: 50,
     };
@@ -72,34 +55,21 @@ describe('Core ERP Formulas (PDF Spec)', () => {
         {
           id: 'pur1',
           date: '2026-11-01',
-          billNo: 'PB-1',
+          billNo: 'IN-1',
           supplierId: 's1',
           productId: 'p1',
           quantity: 40,
-          rate: 200,
-          transportCost: 800,
-          total: 8800,
-          paid: 8800,
-          due: 0,
-          account: 'cash',
         },
       ],
       [
         {
           id: 'sal1',
           date: '2026-11-05',
-          invoiceNo: 'INV-1',
+          invoiceNo: 'OUT-1',
           customerId: 'c1',
           productId: 'p1',
           quantity: 65,
-          rate: 300,
-          discount: 500,
-          total: 19000,
-          paid: 19000,
-          due: 0,
           salesperson: 'Tanvir',
-          priceType: 'wholesale',
-          account: 'cash',
         },
       ],
       [
@@ -107,23 +77,19 @@ describe('Core ERP Formulas (PDF Spec)', () => {
           id: 'ret1',
           date: '2026-11-06',
           type: 'sales_return',
-          originalRef: 'INV-1',
+          originalRef: 'OUT-1',
           productId: 'p1',
           quantity: 5,
-          amount: 1500,
           reason: 'Size issue',
-          account: 'cash',
         },
         {
           id: 'ret2',
           date: '2026-11-07',
           type: 'purchase_return',
-          originalRef: 'PB-1',
+          originalRef: 'IN-1',
           productId: 'p1',
           quantity: 8,
-          amount: 1600,
           reason: 'Defect',
-          account: 'cash',
         },
       ],
       [
@@ -132,8 +98,6 @@ describe('Core ERP Formulas (PDF Spec)', () => {
           date: '2026-11-08',
           productId: 'p1',
           quantity: 4,
-          unitCost: 200,
-          totalLoss: 800,
           reason: 'Tear',
         },
       ],
@@ -142,6 +106,7 @@ describe('Core ERP Formulas (PDF Spec)', () => {
     // 50 + 40 - 65 + 5 - 8 - 4 = 18
     expect(result.currentStock).toBe(18);
     expect(result.isLowStock).toBe(true); // 18 <= 20
+    expect(result.isOutOfStock).toBe(false);
     expect(result.opening).toBe(50);
     expect(result.purchased).toBe(40);
     expect(result.sold).toBe(65);
@@ -150,32 +115,181 @@ describe('Core ERP Formulas (PDF Spec)', () => {
     expect(result.damaged).toBe(4);
   });
 
-  it('Formula 5: calculates Net Salary = Basic + Overtime + Bonus - Advance - Deduction', () => {
-    const net = calcNetSalary({
-      basic: 20000,
-      overtime: 2500,
-      bonus: 1500,
-      advanceTaken: 3000,
-      deductions: 500,
-    });
-    expect(net).toBe(20500);
+  it('calcProductStock flags isOutOfStock when currentStock <= 0', () => {
+    const product: Product = {
+      id: 'p2',
+      code: 'EP-01',
+      name: 'Export Pant',
+      category: 'Pant',
+      brand: 'Export',
+      size: '32',
+      color: 'Navy',
+      unit: 'piece',
+      lowStockLimit: 10,
+      openingStock: 10,
+    };
+
+    const result = calcProductStock(
+      product,
+      [],
+      [
+        {
+          id: 's1',
+          date: '2026-11-10',
+          invoiceNo: 'OUT-1',
+          customerId: 'c1',
+          productId: 'p2',
+          quantity: 10,
+          salesperson: 'Tanvir',
+        },
+      ],
+      [],
+      [],
+    );
+
+    expect(result.currentStock).toBe(0);
+    expect(result.isOutOfStock).toBe(true);
+    expect(result.isLowStock).toBe(true);
   });
 
-  it('Formulas 1, 2, 3: Net Sales, Gross Profit, and Net Profit EXCLUDING owner withdrawals and loan principal', () => {
+  it('calcStockTotals aggregates quantities and alert counts accurately across all SKUs', () => {
+    const seed = createSeedState();
+    const totals = calcStockTotals(seed);
+
+    expect(totals.totalSkus).toBe(16);
+    expect(totals.currentStock).toBe(
+      totals.opening +
+        totals.stockIn -
+        totals.stockOut +
+        totals.customerReturns -
+        totals.supplierReturns -
+        totals.damaged,
+    );
+    expect(totals.netReturns).toBe(totals.customerReturns - totals.supplierReturns);
+    expect(totals.lowStockCount).toBeGreaterThanOrEqual(3);
+    expect(totals.outOfStockCount).toBe(0);
+  });
+
+  it('calcStockPeriodSummary filters Stock In, Stock Out, Returns, and Damage by date range', () => {
+    const seed = createSeedState();
+    const nov = calcStockPeriodSummary(seed, { from: '2026-11-01', to: '2026-11-30' });
+
+    expect(nov.stockIn).toBe(220 + 170 + 180 + 200); // 770
+    expect(nov.stockOut).toBe(240 + 140 + 18 + 22 + 155 + 170 + 48 + 110 + 32); // 935
+    expect(nov.customerReturns).toBe(4);
+    expect(nov.supplierReturns).toBe(5);
+    expect(nov.damaged).toBe(3);
+    expect(nov.netMovement).toBe(nov.stockIn - nov.stockOut + nov.customerReturns - nov.supplierReturns - nov.damaged);
+  });
+
+  it('calcBestMovingProducts ranks SKUs by net units out (Stock Out - Customer Returns)', () => {
+    const seed = createSeedState();
+    const best = calcBestMovingProducts(seed);
+
+    expect(best.length).toBeGreaterThan(5);
+    for (let i = 1; i < best.length; i++) {
+      const prev = best[i - 1]!;
+      const cur = best[i]!;
+      expect(prev.netUnitsOut).toBeGreaterThanOrEqual(cur.netUnitsOut);
+    }
+
+    const dropBlk = best.find((b) => b.productId === 'p-drop-blk-l');
+    expect(dropBlk).toBeDefined();
+    expect(dropBlk?.unitsOut).toBe(280 + 240);
+    expect(dropBlk?.unitsReturned).toBe(4);
+    expect(dropBlk?.netUnitsOut).toBe(516);
+  });
+
+  it('calcPartyStockSummary tracks total transactions, total units, and last activity date', () => {
+    const seed = createSeedState();
+    const cust1 = seed.parties.find((p) => p.id === 'cust-1')!;
+    const sup1 = seed.parties.find((p) => p.id === 'sup-1')!;
+
+    const custStats = calcPartyStockSummary(cust1, seed);
+    expect(custStats.totalTransactions).toBe(4);
+    expect(custStats.totalUnits).toBe(260 + 230 + 240 + 110);
+    expect(custStats.lastActivityDate).toBe('2026-11-24');
+
+    const supStats = calcPartyStockSummary(sup1, seed);
+    expect(supStats.totalTransactions).toBe(6);
+    expect(supStats.totalUnits).toBe(350 + 380 + 280 + 260 + 220 + 200);
+    expect(supStats.lastActivityDate).toBe('2026-11-20');
+  });
+
+  it('calcAlerts generates only low_stock, out_of_stock, and high_damage inventory alerts', () => {
+    const state = createEmptyState();
+    state.products = [
+      {
+        id: 'p-oos',
+        code: 'OOS-1',
+        name: 'T-Shirt',
+        category: 'T-Shirt',
+        brand: 'SR',
+        size: 'M',
+        color: 'Black',
+        unit: 'piece',
+        lowStockLimit: 10,
+        openingStock: 0,
+      },
+      {
+        id: 'p-low',
+        code: 'LOW-1',
+        name: 'Shirt',
+        category: 'Shirt',
+        brand: 'SR',
+        size: 'L',
+        color: 'White',
+        unit: 'piece',
+        lowStockLimit: 20,
+        openingStock: 12,
+      },
+    ];
+    state.damages = [
+      {
+        id: 'd1',
+        date: '2026-11-20',
+        productId: 'p-low',
+        quantity: 4,
+        reason: 'Water stain',
+      },
+    ];
+
+    const alerts = calcAlerts(state);
+    expect(alerts.some((a) => a.category === 'out_of_stock' && a.entityId === 'p-oos')).toBe(true);
+    expect(alerts.some((a) => a.category === 'low_stock' && a.entityId === 'p-low')).toBe(true);
+    expect(alerts.some((a) => a.category === 'high_damage' && a.entityId === 'p-low')).toBe(true);
+    for (const alert of alerts) {
+      expect(['low_stock', 'out_of_stock', 'high_damage']).toContain(alert.category);
+    }
+  });
+
+  it('calcCourierSummary computes per-courier totals, date filtering, and (date, courier) breakdown', () => {
+    expect(COURIER_PRESETS).toContain('Steadfast');
+    expect(COURIER_PRESETS).toContain('Direct Pickup');
+
     const state = createEmptyState();
     state.products = [
       {
         id: 'p1',
-        code: 'EP-1',
-        name: 'Export Pant',
-        category: 'Pant',
-        brand: 'Export',
-        size: '32',
-        color: 'Navy',
+        code: 'TS-BLK-M',
+        name: 'T-Shirt',
+        category: 'T-Shirt',
+        brand: 'SR',
+        size: 'M',
+        color: 'Black',
         unit: 'piece',
-        purchasePrice: 500,
-        wholesalePrice: 700,
-        retailPrice: 900,
+        lowStockLimit: 10,
+        openingStock: 100,
+      },
+      {
+        id: 'p2',
+        code: 'DN-IND-32',
+        name: 'Denim Pant',
+        category: 'Pant',
+        brand: 'SR',
+        size: '32',
+        color: 'Indigo',
+        unit: 'piece',
         lowStockLimit: 10,
         openingStock: 100,
       },
@@ -184,212 +298,181 @@ describe('Core ERP Formulas (PDF Spec)', () => {
       {
         id: 's1',
         date: '2026-11-10',
-        invoiceNo: 'INV-1',
+        invoiceNo: 'OUT-1',
         customerId: 'c1',
+        productId: 'p1',
+        quantity: 30,
+        salesperson: 'Tanvir',
+        courier: 'Steadfast',
+        trackingNo: 'SF-101',
+      },
+      {
+        id: 's2',
+        date: '2026-11-10',
+        invoiceNo: 'OUT-2',
+        customerId: 'c2',
         productId: 'p1',
         quantity: 20,
-        rate: 800,
-        discount: 1000,
-        total: 15000,
-        paid: 15000,
-        due: 0,
         salesperson: 'Tanvir',
-        priceType: 'wholesale',
-        account: 'cash',
+        courier: 'Steadfast',
+        trackingNo: 'SF-102',
       },
-    ];
-    state.returns = [
       {
-        id: 'r1',
+        id: 's3',
+        date: '2026-11-10',
+        invoiceNo: 'OUT-3',
+        customerId: 'c2',
+        productId: 'p2',
+        quantity: 15,
+        salesperson: 'Nayeem',
+        courier: 'Steadfast',
+        trackingNo: 'SF-103',
+      },
+      {
+        id: 's4',
         date: '2026-11-12',
-        type: 'sales_return',
-        originalRef: 'INV-1',
-        productId: 'p1',
-        quantity: 2,
-        amount: 1600,
-        reason: 'Wrong size',
-        account: 'cash',
-      },
-    ];
-    state.otherIncomes = [
-      {
-        id: 'i1',
-        date: '2026-11-14',
-        source: 'Scrap',
-        amount: 2000,
-        account: 'cash',
-      },
-    ];
-    state.expenses = [
-      {
-        id: 'e1',
-        date: '2026-11-15',
-        type: 'rent',
-        amount: 3000,
-        paidBy: 'Owner',
-        account: 'bank',
-      },
-    ];
-    state.salaries = [
-      {
-        id: 'sal1',
-        staffId: 'stf1',
-        month: '2026-11',
-        basic: 2000,
-        overtime: 0,
-        bonus: 0,
-        advanceTaken: 0,
-        deductions: 0,
-        netSalary: 2000,
-        paymentDate: '2026-11-20',
-        status: 'paid',
-        account: 'cash',
+        invoiceNo: 'OUT-4',
+        customerId: 'c3',
+        productId: 'p2',
+        quantity: 40,
+        salesperson: 'Nayeem',
+        // omitted courier should default to 'Direct Pickup'
       },
       {
-        id: 'sal2',
-        staffId: 'stf2',
-        month: '2026-11',
-        basic: 5000,
-        overtime: 0,
-        bonus: 0,
-        advanceTaken: 0,
-        deductions: 0,
-        netSalary: 5000,
-        status: 'pending',
-        account: 'cash',
-      },
-    ];
-    state.damages = [
-      {
-        id: 'd1',
-        date: '2026-11-16',
-        productId: 'p1',
-        quantity: 1,
-        unitCost: 500,
-        totalLoss: 500,
-        reason: 'Damaged',
-      },
-    ];
-    state.ownerTransactions = [
-      {
-        id: 'ot1',
-        date: '2026-11-18',
-        type: 'withdrawal',
-        amount: 40000,
-        account: 'bank',
-        note: 'Personal drawing — must NOT reduce Net Profit!',
-      },
-    ];
-    state.loans = [
-      {
-        id: 'l1',
-        lenderName: 'BRAC Bank',
-        date: '2026-11-01',
-        principalAmount: 100000,
-        interestRate: 12,
-      },
-    ];
-    state.loanInstallments = [
-      {
-        id: 'li1',
-        loanId: 'l1',
-        date: '2026-11-25',
-        principalPaid: 10000, // Must NOT reduce Net Profit!
-        interestPaid: 1000, // MUST reduce Net Profit!
-        account: 'bank',
-      },
-    ];
-
-    const summary = calcFinancialSummary(state);
-
-    // Gross Sales = 20 * 800 = 16,000
-    // Net Sales = 16,000 - 1,000 - 1,600 = 13,400
-    expect(summary.grossSales).toBe(16000);
-    expect(summary.totalDiscounts).toBe(1000);
-    expect(summary.salesReturns).toBe(1600);
-    expect(summary.netSales).toBe(13400);
-
-    // Net units sold = 20 - 2 = 18; unit cost = 500 => COGS = 9,000
-    expect(summary.cogs).toBe(9000);
-    // Gross Profit = 13,400 - 9,000 = 4,400
-    expect(summary.grossProfit).toBe(4400);
-
-    // Net Profit = 4,400 + 2,000 (other income) - 3,000 (expenses) - 2,000 (paid salaries only) - 500 (damage) - 1,000 (loan interest)
-    // = -100 (and crucially NOT reduced by 40,000 withdrawal or 10,000 loan principal!)
-    expect(summary.totalSalaries).toBe(2000);
-    expect(summary.totalLoanInterest).toBe(1000);
-    expect(summary.netProfit).toBe(-100);
-    expect(summary.ownerWithdrawals).toBe(40000);
-    expect(summary.loanPrincipalRepaid).toBe(10000);
-    expect(summary.loanRemainingBalance).toBe(90000);
-  });
-
-  it('Cash & Bank ledger tracks opening balances, inflows, outflows, withdrawals, and loan repayments accurately', () => {
-    const state = createEmptyState();
-    state.sales = [
-      {
-        id: 's1',
-        date: '2026-11-05',
-        invoiceNo: 'INV-1',
+        id: 's5',
+        date: '2026-10-15',
+        invoiceNo: 'OUT-5',
         customerId: 'c1',
         productId: 'p1',
-        quantity: 10,
-        rate: 500,
-        discount: 0,
-        total: 5000,
-        paid: 5000,
-        due: 0,
+        quantity: 50,
         salesperson: 'Tanvir',
-        priceType: 'retail',
-        account: 'cash',
-      },
-    ];
-    state.ownerTransactions = [
-      {
-        id: 'ot1',
-        date: '2026-11-10',
-        type: 'withdrawal',
-        amount: 30000,
-        account: 'bank',
-      },
-    ];
-    state.loans = [
-      {
-        id: 'l1',
-        lenderName: 'City Bank',
-        date: '2026-11-02',
-        principalAmount: 50000,
-        interestRate: 10,
-      },
-    ];
-    state.loanInstallments = [
-      {
-        id: 'li1',
-        loanId: 'l1',
-        date: '2026-11-20',
-        principalPaid: 10000,
-        interestPaid: 500,
-        account: 'bank',
+        courier: 'Pathao',
+        trackingNo: 'PTH-201',
       },
     ];
 
-    const ledger = calcCashLedger(state);
-    // Cash: 100,000 + 5,000 = 105,000
-    expect(ledger.balancesByAccount.cash).toBe(105000);
-    // Bank: 200,000 + 50,000 (loan) - 30,000 (withdrawal) - 10,500 (installment) = 209,500
-    expect(ledger.balancesByAccount.bank).toBe(209500);
-    expect(ledger.balancesByAccount.bKash).toBe(50000);
-    expect(ledger.balancesByAccount.Nagad).toBe(25000);
-    expect(ledger.totalBalance).toBe(105000 + 209500 + 50000 + 25000);
+    const all = calcCourierSummary(state);
+    expect(all.totalDispatches).toBe(5);
+    expect(all.totalDispatchedUnits).toBe(155);
+    expect(all.byCourier[0]).toEqual({
+      courier: 'Steadfast',
+      dispatchCount: 3,
+      totalUnits: 65,
+      lastDispatchDate: '2026-11-10',
+    });
+    expect(all.byCourier[1]?.courier).toBe('Pathao');
+    expect(all.byCourier[2]?.courier).toBe('Direct Pickup');
 
-    const lastEntry = ledger.entries[ledger.entries.length - 1];
-    expect(lastEntry?.runningBalance).toBe(ledger.totalBalance);
+    // (date, courier) breakdown sorted by date desc; p1 aggregated to TS-BLK-M (50)
+    expect(all.byDateAndCourier[0]).toEqual({
+      date: '2026-11-12',
+      courier: 'Direct Pickup',
+      dispatchCount: 1,
+      totalUnits: 40,
+      products: ['DN-IND-32 (40)'],
+    });
+    expect(all.byDateAndCourier[1]).toEqual({
+      date: '2026-11-10',
+      courier: 'Steadfast',
+      dispatchCount: 3,
+      totalUnits: 65,
+      products: ['TS-BLK-M (50)', 'DN-IND-32 (15)'],
+    });
+
+    // Date-filtered check (November only)
+    const novOnly = calcCourierSummary(state, { from: '2026-11-01', to: '2026-11-30' });
+    expect(novOnly.totalDispatches).toBe(4);
+    expect(novOnly.totalDispatchedUnits).toBe(105);
+    expect(novOnly.byCourier.some((c) => c.courier === 'Pathao')).toBe(false);
+
+    // Seed data check
+    const seedSummary = calcCourierSummary(createSeedState());
+    expect(seedSummary.totalDispatches).toBe(20);
+    expect(seedSummary.byCourier.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('calcDailyTotalsByDate computes per-day counts, netMovement, and running closingStockOnDate matching calcStockTotals', () => {
+    const state = createEmptyState();
+    state.products = [
+      {
+        id: 'p1',
+        code: 'TS-BLK-M',
+        name: 'T-Shirt',
+        category: 'T-Shirt',
+        brand: 'SR',
+        size: 'M',
+        color: 'Black',
+        unit: 'piece',
+        lowStockLimit: 10,
+        openingStock: 100,
+      },
+    ];
+    state.purchases = [
+      { id: 'pur1', date: '2026-11-01', billNo: 'IN-1', supplierId: 's1', productId: 'p1', quantity: 50 },
+    ];
+    state.sales = [
+      { id: 'sal1', date: '2026-11-01', invoiceNo: 'OUT-1', customerId: 'c1', productId: 'p1', quantity: 20, salesperson: 'Tanvir' },
+      { id: 'sal2', date: '2026-11-05', invoiceNo: 'OUT-2', customerId: 'c1', productId: 'p1', quantity: 35, salesperson: 'Tanvir' },
+    ];
+    state.returns = [
+      { id: 'ret1', date: '2026-11-05', type: 'sales_return', originalRef: 'OUT-1', productId: 'p1', quantity: 5, reason: 'Exchange' },
+      { id: 'ret2', date: '2026-11-08', type: 'purchase_return', originalRef: 'IN-1', productId: 'p1', quantity: 4, reason: 'Defect' },
+    ];
+    state.damages = [
+      { id: 'dmg1', date: '2026-11-08', productId: 'p1', quantity: 3, reason: 'Tear' },
+    ];
+
+    const daily = calcDailyTotalsByDate(state);
+    expect(daily.length).toBe(3);
+
+    // Sorted newest date first
+    expect(daily.map((d) => d.date)).toEqual(['2026-11-08', '2026-11-05', '2026-11-01']);
+
+    // 2026-11-01: opening 100 + 50 - 20 = 130 (net +30)
+    expect(daily[2]).toEqual({
+      date: '2026-11-01',
+      stockInCount: 1,
+      stockInUnits: 50,
+      stockOutCount: 1,
+      stockOutUnits: 20,
+      customerReturnsCount: 0,
+      customerReturnsUnits: 0,
+      supplierReturnsCount: 0,
+      supplierReturnsUnits: 0,
+      damagedCount: 0,
+      damagedUnits: 0,
+      netMovement: 30,
+      closingStockOnDate: 130,
+    });
+
+    // 2026-11-05: 130 - 35 + 5 = 100 (net -30)
+    expect(daily[1]?.netMovement).toBe(-30);
+    expect(daily[1]?.closingStockOnDate).toBe(100);
+    expect(daily[1]?.customerReturnsCount).toBe(1);
+    expect(daily[1]?.customerReturnsUnits).toBe(5);
+
+    // 2026-11-08: 100 - 4 - 3 = 93 (net -7)
+    expect(daily[0]?.netMovement).toBe(-7);
+    expect(daily[0]?.closingStockOnDate).toBe(93);
+    expect(daily[0]?.supplierReturnsCount).toBe(1);
+    expect(daily[0]?.damagedCount).toBe(1);
+    expect(daily[0]?.closingStockOnDate).toBe(calcStockTotals(state).currentStock);
+
+    // Verify against full seed state
+    const seed = createSeedState();
+    const seedDaily = calcDailyTotalsByDate(seed);
+    expect(seedDaily.length).toBeGreaterThan(10);
+    expect(seedDaily[0]?.closingStockOnDate).toBe(calcStockTotals(seed).currentStock);
   });
 });
 
-describe('Seed Data Integrity & Formatting', () => {
-  it('loads all 8 required PDF products and produces realistic low-stock alerts and best sellers', () => {
+describe('Seed Data Integrity & RBAC', () => {
+  it('seed contains all 8 garment products across 16 SKUs with non-negative stock', () => {
     const seed = createSeedState();
+    expect(seed.company.name).toBe('Salma Rahman');
+    expect(seed.company.tagline).toBe('Trading House');
+    expect(seed.company.logoDataUrl).toBe('/company-logo.png');
+
     const productNames = new Set(seed.products.map((p) => p.name));
     for (const required of [
       'T-Shirt',
@@ -404,58 +487,36 @@ describe('Seed Data Integrity & Formatting', () => {
       expect(productNames.has(required)).toBe(true);
     }
 
-    const alerts = calcAlerts(seed);
-    expect(alerts.some((a) => a.category === 'low_stock')).toBe(true);
-    expect(alerts.some((a) => a.category === 'pending_salary')).toBe(true);
-    expect(alerts.some((a) => a.category === 'customer_due')).toBe(true);
-
-    const bestSellers = calcBestSellingProducts(seed);
-    expect(bestSellers.length).toBeGreaterThan(5);
-
-    const cust1 = seed.parties.find((p) => p.id === 'cust-1');
-    expect(cust1).toBeDefined();
-    if (cust1) {
-      const acc = calcPartyAccount(cust1, seed);
-      expect(acc.totalVolume).toBeGreaterThan(0);
+    for (const p of seed.products) {
+      const st = calcProductStock(p, seed.purchases, seed.sales, seed.returns, seed.damages);
+      expect(st.currentStock).toBeGreaterThanOrEqual(0);
     }
   });
 
-  it('formats BDT currency, compact values, and dates correctly', () => {
-    expect(formatBDT(184250)).toBe('৳1,84,250');
-    expect(formatBDT(-12500)).toBe('-৳12,500');
-    expect(formatCompactBDT(1840000)).toBe('৳18.4L');
-    expect(formatCompactBDT(47000)).toBe('৳47K');
-    expect(formatDate('2026-11-25')).toBe('25 Nov 2026');
-  });
-});
+  it('enforces Owner (11 pages), Manager (10 pages), and Salesperson (5 pages) RBAC rules', () => {
+    expect(getAllowedPages('owner').length).toBe(11);
+    expect(getAllowedPages('manager').length).toBe(10);
+    expect(getAllowedPages('salesperson').length).toBe(5);
 
-describe('Role-Based Access Control (RBAC)', () => {
-  it('enforces Owner, Manager, and Salesperson permissions accurately', () => {
-    expect(canViewProfit('owner')).toBe(true);
-    expect(canViewProfit('manager')).toBe(false);
-    expect(canViewProfit('salesperson')).toBe(false);
-
-    expect(canAccessPage('owner', 'owner-loans')).toBe(true);
     expect(canAccessPage('owner', 'settings')).toBe(true);
-
-    expect(canAccessPage('manager', 'sales')).toBe(true);
-    expect(canAccessPage('manager', 'purchases')).toBe(true);
-    expect(canAccessPage('manager', 'reports')).toBe(true);
-    expect(canAccessPage('manager', 'cash-bank')).toBe(false);
-    expect(canAccessPage('manager', 'owner-loans')).toBe(false);
     expect(canAccessPage('manager', 'settings')).toBe(false);
+    expect(canAccessPage('manager', 'reports')).toBe(true);
+    expect(canAccessPage('manager', 'purchases')).toBe(true);
 
-    expect(canAccessPage('salesperson', 'sales')).toBe(true);
+    expect(canAccessPage('salesperson', 'dashboard')).toBe(true);
+    expect(canAccessPage('salesperson', 'products')).toBe(true);
     expect(canAccessPage('salesperson', 'stock')).toBe(true);
+    expect(canAccessPage('salesperson', 'sales')).toBe(true);
     expect(canAccessPage('salesperson', 'purchases')).toBe(false);
-    expect(canAccessPage('salesperson', 'expenses')).toBe(false);
     expect(canAccessPage('salesperson', 'reports')).toBe(false);
 
+    expect(canMutate('owner', 'settings')).toBe(true);
+    expect(canMutate('manager', 'products')).toBe(true);
+    expect(canMutate('manager', 'settings')).toBe(false);
     expect(canMutate('salesperson', 'sales')).toBe(true);
     expect(canMutate('salesperson', 'products')).toBe(false);
-    expect(canMutate('manager', 'purchases')).toBe(true);
-    expect(canMutate('manager', 'settings')).toBe(false);
+    expect(canMutate('salesperson', 'stock')).toBe(false);
 
-    expect(getAllowedPages('owner').length).toBe(16);
+    expect(getRoleMeta('owner').shortLabel).toBe('Owner');
   });
 });

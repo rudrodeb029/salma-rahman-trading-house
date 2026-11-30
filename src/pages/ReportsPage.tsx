@@ -1,19 +1,10 @@
 import { useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Download,
-  Lock,
-  Printer,
-  ShieldAlert,
-  TrendingUp,
-} from "lucide-react";
+import { AlertTriangle, Download } from "lucide-react";
 import {
   Bar,
   BarChart,
   CartesianGrid,
-  ComposedChart,
   Legend,
-  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,163 +12,129 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { calcBestSellingProducts, calcFinancialSummary } from "@/lib/calculations";
-import { exportToPDF, formatBDT, formatCompactBDT, formatDate, todayISO } from "@/lib/format";
-import { canViewProfit } from "@/lib/rbac";
+import {
+  calcBestMovingProducts,
+  calcCourierSummary,
+  calcDailyTotalsByDate,
+  calcStockPeriodSummary,
+} from "@/lib/calculations";
+import { exportToPDF, formatDate, todayISO } from "@/lib/format";
 import { useErp } from "@/store/erp-store";
-import type { ExpenseCategory, PaymentAccount } from "@/types/erp";
+import type { DailySectionTotals } from "@/types/erp";
 
-const ACCOUNTS: Array<{ key: PaymentAccount; label: string }> = [
-  { key: "cash", label: "Cash" },
-  { key: "bank", label: "Bank" },
-  { key: "bKash", label: "bKash" },
-  { key: "Nagad", label: "Nagad" },
-];
-
-const EXPENSE_CATEGORIES: Array<{ key: ExpenseCategory; label: string }> = [
-  { key: "rent", label: "Shop / Godown Rent" },
-  { key: "electricity", label: "Electricity" },
-  { key: "internet", label: "Internet & Phone" },
-  { key: "transport", label: "Transport & Delivery" },
-  { key: "food", label: "Staff Tea & Food" },
-  { key: "packaging", label: "Packaging & Poly" },
-  { key: "marketing", label: "Marketing & Promo" },
-];
-
-const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-type ReportTab =
-  | "daily-closing"
-  | "profit-loss"
-  | "stock-report"
-  | "best-selling"
-  | "dues"
-  | "expense-salary";
+type ReportTab = "daily-movement" | "stock-report" | "top-moving" | "returns-damage" | "courier";
 
 export function ReportsPage() {
-  const { state, cashLedger, stockByProductId, partyAccountsById } = useErp();
-  const role = state.currentRole;
-  const isOwner = canViewProfit(role);
+  const { state, stockByProductId } = useErp();
 
-  const [activeTab, setActiveTab] = useState<ReportTab>("daily-closing");
+  const [activeTab, setActiveTab] = useState<ReportTab>("daily-movement");
   const [selectedDate, setSelectedDate] = useState<string>(() => todayISO());
-  const [pnlMode, setPnlMode] = useState<"monthly" | "yearly">("monthly");
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => todayISO().slice(0, 7));
-  const [bestPeriod, setBestPeriod] = useState<"all" | "month" | "year">("all");
+  const [movingPeriod, setMovingPeriod] = useState<"all" | "month" | "year">("all");
+  const [courierFrom, setCourierFrom] = useState<string>("");
+  const [courierTo, setCourierTo] = useState<string>("");
+  const [selectedCourier, setSelectedCourier] = useState<string>("all");
 
-  // Available months from data
-  const availableMonths = useMemo(() => {
-    const set = new Set<string>();
-    const currentYm = todayISO().slice(0, 7);
-    set.add(currentYm);
-    for (const s of state.sales) set.add(s.date.slice(0, 7));
-    for (const e of state.expenses) set.add(e.date.slice(0, 7));
-    for (const sal of state.salaries) set.add(sal.month);
-    return Array.from(set).sort().reverse();
-  }, [state.sales, state.expenses, state.salaries]);
+  const prodMap = useMemo(
+    () => new Map(state.products.map((p) => [p.id, p])),
+    [state.products],
+  );
+  const partyMap = useMemo(
+    () => new Map(state.parties.map((p) => [p.id, p])),
+    [state.parties],
+  );
 
-  // 1. Daily Sales & Cash Closing
-  const dailyData = useMemo(() => {
-    const salesOnDate = state.sales.filter((s) => s.date === selectedDate);
-    const partyMap = new Map(state.parties.map((p) => [p.id, p]));
-    const prodMap = new Map(state.products.map((p) => [p.id, p]));
+  // Latest activity date across stock in/out/returns/damages
+  const latestActivityDate = useMemo(() => {
+    const dates = [
+      ...state.purchases.map((p) => p.date),
+      ...state.sales.map((s) => s.date),
+      ...state.returns.map((r) => r.date),
+      ...state.damages.map((d) => d.date),
+    ].sort();
+    return dates[dates.length - 1] ?? todayISO();
+  }, [state.purchases, state.sales, state.returns, state.damages]);
 
-    let grossSales = 0;
-    let totalDiscount = 0;
-    let netSales = 0;
-    let totalPaid = 0;
-    let totalDue = 0;
+  // 1. Daily Stock Movement & All-Days Totals
+  const dailyTotalsList = useMemo(() => calcDailyTotalsByDate(state), [state]);
 
-    for (const s of salesOnDate) {
-      grossSales += s.quantity * s.rate;
-      totalDiscount += s.discount;
-      netSales += s.total;
-      totalPaid += s.paid;
-      totalDue += s.due;
+  const closingStockOnSelectedDate = useMemo(() => {
+    const exact = dailyTotalsList.find((d) => d.date === selectedDate);
+    if (exact) return exact.closingStockOnDate;
+    // dailyTotalsList is sorted newest first; find the latest date <= selectedDate
+    const prior = dailyTotalsList.find((d) => d.date <= selectedDate);
+    if (prior) return prior.closingStockOnDate;
+    return state.products.reduce((sum, p) => sum + p.openingStock, 0);
+  }, [dailyTotalsList, selectedDate, state.products]);
+
+  const dailyGrandTotals = useMemo(() => {
+    let stockInUnits = 0;
+    let stockOutUnits = 0;
+    let customerReturnsUnits = 0;
+    let supplierReturnsUnits = 0;
+    let damagedUnits = 0;
+    let netMovement = 0;
+
+    for (const row of dailyTotalsList) {
+      stockInUnits += row.stockInUnits;
+      stockOutUnits += row.stockOutUnits;
+      customerReturnsUnits += row.customerReturnsUnits;
+      supplierReturnsUnits += row.supplierReturnsUnits;
+      damagedUnits += row.damagedUnits;
+      netMovement += row.netMovement;
     }
 
-    const accountRows = ACCOUNTS.map(({ key, label }) => {
-      let opening = 0;
-      let moneyIn = 0;
-      let moneyOut = 0;
-
-      for (const entry of cashLedger.entries) {
-        if (entry.account !== key) continue;
-        if (entry.date < selectedDate) {
-          opening += entry.moneyIn - entry.moneyOut;
-        } else if (entry.date === selectedDate) {
-          moneyIn += entry.moneyIn;
-          moneyOut += entry.moneyOut;
-        }
-      }
-      return {
-        key,
-        label,
-        opening,
-        moneyIn,
-        moneyOut,
-        closing: opening + moneyIn - moneyOut,
-      };
-    });
-
-    const totals = accountRows.reduce(
-      (acc, r) => ({
-        opening: acc.opening + r.opening,
-        moneyIn: acc.moneyIn + r.moneyIn,
-        moneyOut: acc.moneyOut + r.moneyOut,
-        closing: acc.closing + r.closing,
-      }),
-      { opening: 0, moneyIn: 0, moneyOut: 0, closing: 0 },
-    );
+    const latestClosing =
+      dailyTotalsList[0]?.closingStockOnDate ??
+      state.products.reduce((sum, p) => sum + p.openingStock, 0);
 
     return {
-      salesOnDate: salesOnDate.map((s) => ({
+      stockInUnits,
+      stockOutUnits,
+      customerReturnsUnits,
+      supplierReturnsUnits,
+      damagedUnits,
+      netMovement,
+      latestClosing,
+    };
+  }, [dailyTotalsList, state.products]);
+
+  const dailyData = useMemo(() => {
+    const summary = calcStockPeriodSummary(state, { from: selectedDate, to: selectedDate });
+    const stockInRows = state.purchases
+      .filter((p) => p.date === selectedDate)
+      .map((p) => ({
+        ...p,
+        supplierName: partyMap.get(p.supplierId)?.shopName ?? "Supplier",
+        productName: prodMap.get(p.productId)?.name ?? p.productId,
+        productCode: prodMap.get(p.productId)?.code ?? "",
+      }));
+    const stockOutRows = state.sales
+      .filter((s) => s.date === selectedDate)
+      .map((s) => ({
         ...s,
         customerName: partyMap.get(s.customerId)?.shopName ?? "Walk-in",
         productName: prodMap.get(s.productId)?.name ?? s.productId,
         productCode: prodMap.get(s.productId)?.code ?? "",
-      })),
-      grossSales,
-      totalDiscount,
-      netSales,
-      totalPaid,
-      totalDue,
-      accountRows,
-      totals,
-    };
-  }, [state.sales, state.parties, state.products, cashLedger.entries, selectedDate]);
+      }));
+    const returnRows = state.returns
+      .filter((r) => r.date === selectedDate)
+      .map((r) => ({
+        ...r,
+        productName: prodMap.get(r.productId)?.name ?? r.productId,
+        productCode: prodMap.get(r.productId)?.code ?? "",
+      }));
+    const damageRows = state.damages
+      .filter((d) => d.date === selectedDate)
+      .map((d) => ({
+        ...d,
+        productName: prodMap.get(d.productId)?.name ?? d.productId,
+        productCode: prodMap.get(d.productId)?.code ?? "",
+      }));
 
-  // 2. Profit & Loss (Owner only)
-  const pnlSummary = useMemo(() => {
-    if (pnlMode === "monthly") {
-      return calcFinancialSummary(state, {
-        from: `${selectedMonth}-01`,
-        to: `${selectedMonth}-31`,
-      });
-    }
-    const year = selectedMonth.slice(0, 4) || "2026";
-    return calcFinancialSummary(state, {
-      from: `${year}-01-01`,
-      to: `${year}-12-31`,
-    });
-  }, [state, pnlMode, selectedMonth]);
+    return { summary, stockInRows, stockOutRows, returnRows, damageRows };
+  }, [state, selectedDate, partyMap, prodMap]);
 
-  const monthlyPnlChart = useMemo(() => {
-    const monthsAsc = [...availableMonths].sort().slice(-6);
-    return monthsAsc.map((ym) => {
-      const f = calcFinancialSummary(state, { from: `${ym}-01`, to: `${ym}-31` });
-      const mIdx = Number(ym.split("-")[1]) - 1;
-      const totalOperating = f.totalExpenses + f.totalSalaries + f.totalDamageLoss + f.totalLoanInterest;
-      return {
-        month: SHORT_MONTHS[mIdx] ?? ym,
-        netSales: Math.round(f.netSales),
-        expenses: Math.round(totalOperating),
-        netProfit: Math.round(f.netProfit),
-      };
-    });
-  }, [state, availableMonths]);
-
-  // 3. Stock & Low Stock Report
+  // 2. Stock & Low Stock Report
   const stockReport = useMemo(() => {
     const rows = state.products.map((p) => {
       const st = stockByProductId[p.id];
@@ -191,32 +148,35 @@ export function ReportsPage() {
         damaged: st?.damaged ?? 0,
         currentStock: st?.currentStock ?? p.openingStock,
         isLowStock: st?.isLowStock ?? false,
-        avgUnitCost: st?.avgUnitCost ?? p.purchasePrice,
-        stockValue: st?.stockValue ?? 0,
+        isOutOfStock: st?.isOutOfStock ?? false,
       };
     });
     const totalUnits = rows.reduce((s, r) => s + Math.max(0, r.currentStock), 0);
-    const totalValue = rows.reduce((s, r) => s + r.stockValue, 0);
     const lowStockRows = rows.filter((r) => r.isLowStock);
-    return { rows, totalUnits, totalValue, lowStockRows };
+    const outOfStockCount = rows.filter((r) => r.isOutOfStock).length;
+    return { rows, totalUnits, lowStockRows, outOfStockCount };
   }, [state.products, stockByProductId]);
 
-  // 4. Best-Selling Products
-  const bestSellingData = useMemo(() => {
+  // 3. Top Moving Products
+  const topMovingData = useMemo(() => {
     const today = todayISO();
     const filter =
-      bestPeriod === "month"
+      movingPeriod === "month"
         ? { from: `${today.slice(0, 7)}-01`, to: `${today.slice(0, 7)}-31` }
-        : bestPeriod === "year"
+        : movingPeriod === "year"
           ? { from: `${today.slice(0, 4)}-01-01`, to: `${today.slice(0, 4)}-12-31` }
           : undefined;
-    const ranked = calcBestSellingProducts(state, filter);
+    const ranked = calcBestMovingProducts(state, filter);
 
-    const catMap = new Map<string, { category: string; units: number; revenue: number }>();
+    const catMap = new Map<string, { category: string; unitsOut: number; netUnitsOut: number }>();
     for (const item of ranked) {
-      const cur = catMap.get(item.category) ?? { category: item.category, units: 0, revenue: 0 };
-      cur.units += item.netUnitsSold;
-      cur.revenue += Math.round(item.netRevenue);
+      const cur = catMap.get(item.category) ?? {
+        category: item.category,
+        unitsOut: 0,
+        netUnitsOut: 0,
+      };
+      cur.unitsOut += item.unitsOut;
+      cur.netUnitsOut += item.netUnitsOut;
       catMap.set(item.category, cur);
     }
 
@@ -224,242 +184,554 @@ export function ReportsPage() {
       ranked,
       byCategory: Array.from(catMap.values()),
     };
-  }, [state, bestPeriod]);
+  }, [state, movingPeriod]);
 
-  // 5. Customer & Supplier Dues
-  const duesData = useMemo(() => {
-    const customers = state.parties
-      .filter((p) => p.type === "customer")
-      .map((p) => ({ party: p, acc: partyAccountsById[p.id] }))
-      .sort((a, b) => (b.acc?.currentDue ?? 0) - (a.acc?.currentDue ?? 0));
+  // 4. Returns & Damage Loss Report
+  const returnsDamageData = useMemo(() => {
+    let customerReturnPcs = 0;
+    let supplierReturnPcs = 0;
+    let damagedPcs = 0;
 
-    const suppliers = state.parties
-      .filter((p) => p.type === "supplier")
-      .map((p) => ({ party: p, acc: partyAccountsById[p.id] }))
-      .sort((a, b) => (b.acc?.currentDue ?? 0) - (a.acc?.currentDue ?? 0));
+    const bySkuMap = new Map<
+      string,
+      {
+        productId: string;
+        code: string;
+        name: string;
+        customerReturns: number;
+        supplierReturns: number;
+        damaged: number;
+      }
+    >();
 
-    const totalReceivable = customers.reduce((s, c) => s + Math.max(0, c.acc?.currentDue ?? 0), 0);
-    const totalPayable = suppliers.reduce((s, c) => s + Math.max(0, c.acc?.currentDue ?? 0), 0);
-
-    return {
-      customers,
-      suppliers,
-      totalReceivable,
-      totalPayable,
-      netPosition: totalReceivable - totalPayable,
+    const ensureSku = (productId: string) => {
+      const existing = bySkuMap.get(productId);
+      if (existing) return existing;
+      const p = prodMap.get(productId);
+      const entry = {
+        productId,
+        code: p?.code ?? productId,
+        name: p ? `${p.name} (${p.size})` : productId,
+        customerReturns: 0,
+        supplierReturns: 0,
+        damaged: 0,
+      };
+      bySkuMap.set(productId, entry);
+      return entry;
     };
-  }, [state.parties, partyAccountsById]);
 
-  // 6. Expense & Salary Reports
-  const expenseSalaryData = useMemo(() => {
-    const expByCategory = EXPENSE_CATEGORIES.map(({ key, label }) => {
-      const entries = state.expenses.filter((e) => e.type === key);
-      const total = entries.reduce((s, e) => s + e.amount, 0);
-      return { key, label, count: entries.length, total };
-    });
-    const totalExpenses = expByCategory.reduce((s, c) => s + c.total, 0);
-
-    const staffMap = new Map(state.staff.map((s) => [s.id, s]));
-    const salaryRows = [...state.salaries]
-      .sort((a, b) => b.month.localeCompare(a.month))
-      .map((sal) => ({
-        ...sal,
-        staffName: staffMap.get(sal.staffId)?.name ?? sal.staffId,
-        position: staffMap.get(sal.staffId)?.position ?? "",
-      }));
-
-    const totalPaidSalary = salaryRows
-      .filter((s) => s.status === "paid")
-      .reduce((sum, s) => sum + s.netSalary, 0);
-    const totalPendingSalary = salaryRows
-      .filter((s) => s.status === "pending")
-      .reduce((sum, s) => sum + s.netSalary, 0);
-
-    return {
-      expByCategory,
-      totalExpenses,
-      salaryRows,
-      totalPaidSalary,
-      totalPendingSalary,
-    };
-  }, [state.expenses, state.salaries, state.staff]);
-
-  const handleExportCurrentCSV = () => {
-    if (activeTab === "daily-closing") {
-      exportToPDF({
-        filename: `daily-cash-closing-${selectedDate}`,
-        title: `Daily Sales & Cash Closing Report — ${formatDate(selectedDate)}`,
-        subtitle: "Account-wise opening, inflow, outflow, and closing balance in BDT",
-        headers: ["Account", "Opening Balance", "Money In", "Money Out", "Closing Balance"],
-        rows: [
-          ...dailyData.accountRows.map((r) => [
-            r.label,
-            formatBDT(r.opening),
-            formatBDT(r.moneyIn),
-            formatBDT(r.moneyOut),
-            formatBDT(r.closing),
-          ]),
-          [
-            "TOTAL",
-            formatBDT(dailyData.totals.opening),
-            formatBDT(dailyData.totals.moneyIn),
-            formatBDT(dailyData.totals.moneyOut),
-            formatBDT(dailyData.totals.closing),
-          ],
-        ],
-        company: state.company,
-        orientation: "portrait",
-      });
-      toast.success("Opened Daily Sales & Cash Closing PDF");
-      return;
+    for (const r of state.returns) {
+      const row = ensureSku(r.productId);
+      if (r.type === "sales_return") {
+        customerReturnPcs += r.quantity;
+        row.customerReturns += r.quantity;
+      } else {
+        supplierReturnPcs += r.quantity;
+        row.supplierReturns += r.quantity;
+      }
     }
 
-    if (activeTab === "profit-loss") {
-      if (!isOwner) {
-        toast.error("Profit & Loss export is restricted to Owner role");
-        return;
-      }
-      const periodLabel = pnlMode === "monthly" ? selectedMonth : selectedMonth.slice(0, 4);
-      exportToPDF({
-        filename: `profit-loss-${pnlMode}-${periodLabel}`,
-        title: `${pnlMode === "monthly" ? "Monthly" : "Yearly"} Profit & Loss Statement`,
-        subtitle: `Period: ${pnlMode === "monthly" ? formatDate(selectedMonth) : periodLabel} • Owner Confidential`,
-        headers: ["Line Item", "Amount (BDT)"],
-        rows: [
-          ["Gross Sales", formatBDT(pnlSummary.grossSales)],
-          ["Less: Discounts", formatBDT(-pnlSummary.totalDiscounts)],
-          ["Less: Sales Returns", formatBDT(-pnlSummary.salesReturns)],
-          ["= Net Sales", formatBDT(pnlSummary.netSales)],
-          ["Less: COGS (incl. transport)", formatBDT(-pnlSummary.cogs)],
-          ["= Gross Profit", formatBDT(pnlSummary.grossProfit)],
-          ["Plus: Other Income", formatBDT(pnlSummary.otherIncome)],
-          ["Less: Operating Expenses", formatBDT(-pnlSummary.totalExpenses)],
-          ["Less: Staff Salaries (Paid)", formatBDT(-pnlSummary.totalSalaries)],
-          ["Less: Damage Loss", formatBDT(-pnlSummary.totalDamageLoss)],
-          ["Less: Loan Interest", formatBDT(-pnlSummary.totalLoanInterest)],
-          ["= Net Profit", formatBDT(pnlSummary.netProfit)],
-          ["Non-Expense Cash Memo: Owner Investments", formatBDT(pnlSummary.ownerInvestments)],
-          ["Non-Expense Cash Memo: Owner Withdrawals", formatBDT(pnlSummary.ownerWithdrawals)],
-          ["Non-Expense Cash Memo: Loan Principal Repaid", formatBDT(pnlSummary.loanPrincipalRepaid)],
-          ["Non-Expense Cash Memo: Loan Remaining Principal", formatBDT(pnlSummary.loanRemainingBalance)],
+    for (const d of state.damages) {
+      const row = ensureSku(d.productId);
+      damagedPcs += d.quantity;
+      row.damaged += d.quantity;
+    }
+
+    const bySku = Array.from(bySkuMap.values()).sort(
+      (a, b) =>
+        b.damaged +
+        b.customerReturns +
+        b.supplierReturns -
+        (a.damaged + a.customerReturns + a.supplierReturns),
+    );
+
+    const returnLogs = [...state.returns]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((r) => ({
+        ...r,
+        productName: prodMap.get(r.productId)?.name ?? r.productId,
+        productCode: prodMap.get(r.productId)?.code ?? "",
+      }));
+
+    const damageLogs = [...state.damages]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((d) => ({
+        ...d,
+        productName: prodMap.get(d.productId)?.name ?? d.productId,
+        productCode: prodMap.get(d.productId)?.code ?? "",
+      }));
+
+    return {
+      customerReturnPcs,
+      supplierReturnPcs,
+      damagedPcs,
+      affectedSkus: bySku.length,
+      bySku,
+      returnLogs,
+      damageLogs,
+    };
+  }, [state.returns, state.damages, prodMap]);
+
+  // 5. Courier Dispatch Report
+  const allCourierNames = useMemo(
+    () => calcCourierSummary(state).byCourier.map((c) => c.courier),
+    [state],
+  );
+
+  const courierData = useMemo(() => {
+    const dateFilter =
+      courierFrom || courierTo
+        ? {
+            from: courierFrom || undefined,
+            to: courierTo || undefined,
+          }
+        : undefined;
+    const raw = calcCourierSummary(state, dateFilter);
+    const byCourier =
+      selectedCourier === "all"
+        ? raw.byCourier
+        : raw.byCourier.filter((c) => c.courier === selectedCourier);
+    const byDateAndCourier =
+      selectedCourier === "all"
+        ? raw.byDateAndCourier
+        : raw.byDateAndCourier.filter((row) => row.courier === selectedCourier);
+
+    const totalDispatchedUnits = byCourier.reduce((sum, c) => sum + c.totalUnits, 0);
+    const totalDispatches = byCourier.reduce((sum, c) => sum + c.dispatchCount, 0);
+    const topCourier = byCourier[0] ?? null;
+
+    return {
+      byCourier,
+      byDateAndCourier,
+      totalDispatchedUnits,
+      totalDispatches,
+      activeCouriers: byCourier.length,
+      topCourier,
+    };
+  }, [state, courierFrom, courierTo, selectedCourier]);
+
+  const handleExportSelectedStockInPDF = () => {
+    const totalQty = dailyData.stockInRows.reduce((s, r) => s + r.quantity, 0);
+    exportToPDF({
+      filename: `stock-in-${selectedDate}`,
+      title: `Stock In — ${formatDate(selectedDate)}`,
+      subtitle: `${dailyData.stockInRows.length} receipt(s) recorded on ${formatDate(selectedDate)}`,
+      headers: ["Ref / Bill", "Supplier", "Product (SKU)", "Quantity (pcs)", "Note"],
+      rows: [
+        ...(dailyData.stockInRows.length > 0
+          ? dailyData.stockInRows.map((p) => [
+              p.billNo,
+              p.supplierName,
+              `${p.productName} (${p.productCode})`,
+              `+${p.quantity}`,
+              p.note ?? "—",
+            ])
+          : [["—", "No stock received on this date", "—", "0", "—"]]),
+        ["TOTAL", "", `${dailyData.stockInRows.length} receipt(s)`, `+${totalQty} pcs`, ""],
+      ],
+      company: state.company,
+      summary: [
+        { label: "Date", value: formatDate(selectedDate) },
+        { label: "Receipts", value: String(dailyData.stockInRows.length) },
+        { label: "Total Stock In", value: `+${totalQty} pcs`, tone: "success" },
+      ],
+      orientation: "landscape",
+    });
+    toast.success(`Opened Stock In PDF for ${formatDate(selectedDate)}`);
+  };
+
+  const handleExportSelectedStockOutPDF = () => {
+    const totalQty = dailyData.stockOutRows.reduce((s, r) => s + r.quantity, 0);
+    exportToPDF({
+      filename: `stock-out-${selectedDate}`,
+      title: `Stock Out — ${formatDate(selectedDate)}`,
+      subtitle: `${dailyData.stockOutRows.length} dispatch(es) recorded on ${formatDate(selectedDate)}`,
+      headers: ["Ref / Slip", "Customer", "Product (SKU)", "Courier", "Tracking ID", "Quantity (pcs)"],
+      rows: [
+        ...(dailyData.stockOutRows.length > 0
+          ? dailyData.stockOutRows.map((s) => [
+              s.invoiceNo,
+              s.customerName,
+              `${s.productName} (${s.productCode})`,
+              s.courier?.trim() || "Direct Pickup",
+              s.trackingNo?.trim() || "—",
+              `-${s.quantity}`,
+            ])
+          : [["—", "No stock dispatched on this date", "—", "—", "—", "0"]]),
+        ["TOTAL", "", `${dailyData.stockOutRows.length} dispatch(es)`, "", "", `-${totalQty} pcs`],
+      ],
+      company: state.company,
+      summary: [
+        { label: "Date", value: formatDate(selectedDate) },
+        { label: "Dispatches", value: String(dailyData.stockOutRows.length) },
+        { label: "Total Stock Out", value: `-${totalQty} pcs` },
+      ],
+      orientation: "landscape",
+    });
+    toast.success(`Opened Stock Out PDF for ${formatDate(selectedDate)}`);
+  };
+
+  const handleExportSelectedReturnsPDF = () => {
+    const custRet = dailyData.returnRows
+      .filter((r) => r.type === "sales_return")
+      .reduce((s, r) => s + r.quantity, 0);
+    const supRet = dailyData.returnRows
+      .filter((r) => r.type === "purchase_return")
+      .reduce((s, r) => s + r.quantity, 0);
+    const netRet = custRet - supRet;
+    exportToPDF({
+      filename: `returns-${selectedDate}`,
+      title: `Returns — ${formatDate(selectedDate)}`,
+      subtitle: `${dailyData.returnRows.length} return entry(s) recorded on ${formatDate(selectedDate)}`,
+      headers: ["Type", "Original Ref", "Product (SKU)", "Quantity (pcs)", "Reason"],
+      rows: [
+        ...(dailyData.returnRows.length > 0
+          ? dailyData.returnRows.map((r) => [
+              r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+              r.originalRef,
+              `${r.productName} (${r.productCode})`,
+              `${r.type === "sales_return" ? "+" : "-"}${r.quantity}`,
+              r.reason,
+            ])
+          : [["—", "—", "No returns recorded on this date", "0", "—"]]),
+        [
+          "TOTAL",
+          "",
+          `Cust +${custRet} / Sup -${supRet}`,
+          `${netRet >= 0 ? "+" : ""}${netRet} pcs`,
+          "",
         ],
+      ],
+      company: state.company,
+      summary: [
+        { label: "Date", value: formatDate(selectedDate) },
+        { label: "Customer Returns", value: `+${custRet} pcs`, tone: "success" },
+        { label: "Supplier Returns", value: `-${supRet} pcs` },
+      ],
+      orientation: "landscape",
+    });
+    toast.success(`Opened Returns PDF for ${formatDate(selectedDate)}`);
+  };
+
+  const handleExportSelectedDamagedPDF = () => {
+    const totalDmg = dailyData.damageRows.reduce((s, r) => s + r.quantity, 0);
+    exportToPDF({
+      filename: `damaged-${selectedDate}`,
+      title: `Damaged / Lost Stock — ${formatDate(selectedDate)}`,
+      subtitle: `${dailyData.damageRows.length} damage entry(s) recorded on ${formatDate(selectedDate)}`,
+      headers: ["Date", "Product (SKU)", "Quantity (pcs)", "Reason"],
+      rows: [
+        ...(dailyData.damageRows.length > 0
+          ? dailyData.damageRows.map((d) => [
+              formatDate(d.date),
+              `${d.productName} (${d.productCode})`,
+              `-${d.quantity}`,
+              d.reason,
+            ])
+          : [[formatDate(selectedDate), "No damaged stock recorded on this date", "0", "—"]]),
+        ["TOTAL", `${dailyData.damageRows.length} entry(s)`, `-${totalDmg} pcs`, ""],
+      ],
+      company: state.company,
+      summary: [
+        { label: "Date", value: formatDate(selectedDate) },
+        { label: "Entries", value: String(dailyData.damageRows.length) },
+        {
+          label: "Total Damaged",
+          value: `-${totalDmg} pcs`,
+          tone: totalDmg > 0 ? "danger" : "default",
+        },
+      ],
+      orientation: "portrait",
+    });
+    toast.success(`Opened Damaged / Lost PDF for ${formatDate(selectedDate)}`);
+  };
+
+  const handleExportSingleDayPDF = (day: DailySectionTotals) => {
+    const dayPurchases = state.purchases.filter((p) => p.date === day.date);
+    const daySales = state.sales.filter((s) => s.date === day.date);
+    const dayReturns = state.returns.filter((r) => r.date === day.date);
+    const dayDamages = state.damages.filter((d) => d.date === day.date);
+
+    const rows: (string | number)[][] = [
+      ...dayPurchases.map((p) => [
+        "Stock In",
+        p.billNo,
+        partyMap.get(p.supplierId)?.shopName ?? "Supplier",
+        `${prodMap.get(p.productId)?.name ?? p.productId} (${prodMap.get(p.productId)?.code ?? ""})`,
+        `+${p.quantity} pcs`,
+        p.note ?? "—",
+      ]),
+      ...daySales.map((s) => [
+        "Stock Out",
+        s.invoiceNo,
+        partyMap.get(s.customerId)?.shopName ?? "Walk-in",
+        `${prodMap.get(s.productId)?.name ?? s.productId} (${prodMap.get(s.productId)?.code ?? ""})`,
+        `-${s.quantity} pcs`,
+        s.courier?.trim() ? `${s.courier}${s.trackingNo ? ` (${s.trackingNo})` : ""}` : "Direct Pickup",
+      ]),
+      ...dayReturns.map((r) => [
+        r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+        r.originalRef,
+        "—",
+        `${prodMap.get(r.productId)?.name ?? r.productId} (${prodMap.get(r.productId)?.code ?? ""})`,
+        `${r.type === "sales_return" ? "+" : "-"}${r.quantity} pcs`,
+        r.reason,
+      ]),
+      ...dayDamages.map((d) => [
+        "Damaged / Lost",
+        "—",
+        "—",
+        `${prodMap.get(d.productId)?.name ?? d.productId} (${prodMap.get(d.productId)?.code ?? ""})`,
+        `-${d.quantity} pcs`,
+        d.reason,
+      ]),
+      [
+        "DAILY TOTAL",
+        "",
+        `In +${day.stockInUnits} / Out -${day.stockOutUnits}`,
+        `Ret +${day.customerReturnsUnits} -${day.supplierReturnsUnits} / Dmg -${day.damagedUnits}`,
+        `${day.netMovement >= 0 ? "+" : ""}${day.netMovement} pcs`,
+        `Closing: ${day.closingStockOnDate.toLocaleString("en-IN")} pcs`,
+      ],
+    ];
+
+    exportToPDF({
+      filename: `daily-totals-${day.date}`,
+      title: `Daily Stock Totals — ${formatDate(day.date)}`,
+      subtitle: "Complete per-section stock movement & closing balance in pcs",
+      headers: ["Section", "Ref", "Party", "Product (SKU)", "Qty", "Courier / Note"],
+      rows,
+      company: state.company,
+      summary: [
+        { label: "Stock In", value: `+${day.stockInUnits} pcs`, tone: "success" },
+        { label: "Stock Out", value: `-${day.stockOutUnits} pcs` },
+        { label: "Returns", value: `+${day.customerReturnsUnits} pcs` },
+        {
+          label: "Damaged",
+          value: `-${day.damagedUnits} pcs`,
+          tone: day.damagedUnits > 0 ? "danger" : "default",
+        },
+        { label: "Closing Stock", value: `${day.closingStockOnDate.toLocaleString("en-IN")} pcs` },
+      ],
+      orientation: "landscape",
+    });
+    toast.success(`Opened Daily Totals PDF for ${formatDate(day.date)}`);
+  };
+
+  const handleExportCurrentPDF = () => {
+    if (activeTab === "daily-movement") {
+      const rows: (string | number)[][] = [
+        ...dailyData.stockInRows.map((p) => [
+          "Stock In",
+          p.billNo,
+          p.supplierName,
+          `${p.productName} (${p.productCode})`,
+          `+${p.quantity} pcs`,
+          p.note ?? "—",
+        ]),
+        ...dailyData.stockOutRows.map((s) => [
+          "Stock Out",
+          s.invoiceNo,
+          s.customerName,
+          `${s.productName} (${s.productCode})`,
+          `-${s.quantity} pcs`,
+          s.note ?? s.salesperson,
+        ]),
+        ...dailyData.returnRows.map((r) => [
+          r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+          r.originalRef,
+          "—",
+          `${r.productName} (${r.productCode})`,
+          `${r.type === "sales_return" ? "+" : "-"}${r.quantity} pcs`,
+          r.reason,
+        ]),
+        ...dailyData.damageRows.map((d) => [
+          "Damaged",
+          "—",
+          "—",
+          `${d.productName} (${d.productCode})`,
+          `-${d.quantity} pcs`,
+          d.reason,
+        ]),
+      ];
+
+      exportToPDF({
+        filename: `daily-stock-movement-${selectedDate}`,
+        title: `Daily Stock Movement — ${formatDate(selectedDate)}`,
+        subtitle: "All stock in, stock out, returns, and damage quantities in pcs",
+        headers: ["Type", "Ref / Bill", "Party", "Product (SKU)", "Quantity", "Note / Reason"],
+        rows: rows.length > 0 ? rows : [["No activity", "—", "—", "—", "0 pcs", "—"]],
         company: state.company,
         summary: [
-          { label: "Net Sales", value: formatBDT(pnlSummary.netSales) },
-          { label: "Gross Profit", value: formatBDT(pnlSummary.grossProfit), tone: pnlSummary.grossProfit >= 0 ? "success" : "danger" },
-          { label: "Net Profit", value: formatBDT(pnlSummary.netProfit), tone: pnlSummary.netProfit >= 0 ? "success" : "danger" },
+          { label: "Stock In", value: `+${dailyData.summary.stockIn} pcs`, tone: "success" },
+          { label: "Stock Out", value: `-${dailyData.summary.stockOut} pcs` },
+          {
+            label: "Returns",
+            value: `${dailyData.summary.customerReturns + dailyData.summary.supplierReturns} pcs`,
+          },
+          {
+            label: "Damaged",
+            value: `${dailyData.summary.damaged} pcs`,
+            tone: dailyData.summary.damaged > 0 ? "danger" : "default",
+          },
         ],
-        orientation: "portrait",
+        orientation: "landscape",
       });
-      toast.success("Opened Profit & Loss PDF");
+      toast.success("Opened Daily Stock Movement PDF");
       return;
     }
 
     if (activeTab === "stock-report") {
       exportToPDF({
-        filename: `stock-valuation-${todayISO()}`,
-        title: "Stock & Low Stock Valuation Report",
-        subtitle: `${stockReport.rows.length} SKU(s) • All costs & valuations in BDT`,
-        headers: ["SKU", "Product", "Category", "Size", "Color", "Current Stock", "Low Limit", "Avg Cost", "Stock Value", "Status"],
+        filename: `stock-low-stock-report-${todayISO()}`,
+        title: "Stock & Low Stock Report",
+        subtitle: `${stockReport.rows.length} SKU(s) • ${stockReport.totalUnits.toLocaleString("en-IN")} total pcs in hand`,
+        headers: [
+          "SKU",
+          "Product",
+          "Variant",
+          "Opening",
+          "Stock In",
+          "Stock Out",
+          "Cust Ret",
+          "Sup Ret",
+          "Damaged",
+          "Current",
+          "Limit",
+          "Status",
+        ],
         rows: stockReport.rows.map((r) => [
           r.product.code,
           r.product.name,
-          r.product.category,
-          r.product.size,
-          r.product.color,
+          `${r.product.size} / ${r.product.color}`,
+          r.opening,
+          r.purchased,
+          r.sold,
+          r.salesReturned,
+          r.purchaseReturned,
+          r.damaged,
           r.currentStock,
           r.product.lowStockLimit,
-          formatBDT(r.avgUnitCost),
-          formatBDT(r.stockValue),
-          r.isLowStock ? "LOW STOCK" : "OK",
+          r.isOutOfStock ? "OUT OF STOCK" : r.isLowStock ? "LOW STOCK" : "OK",
         ]),
         company: state.company,
+        summary: [
+          { label: "Total SKUs", value: String(stockReport.rows.length) },
+          { label: "Units in Hand", value: `${stockReport.totalUnits.toLocaleString("en-IN")} pcs` },
+          {
+            label: "Low Stock SKUs",
+            value: String(stockReport.lowStockRows.length),
+            tone: stockReport.lowStockRows.length > 0 ? "danger" : "success",
+          },
+        ],
         orientation: "landscape",
       });
       toast.success("Opened Stock & Low Stock PDF");
       return;
     }
 
-    if (activeTab === "best-selling") {
-      const headers = isOwner
-        ? ["Rank", "SKU", "Product", "Category", "Size", "Color", "Net Units Sold", "Net Revenue", "Est. Profit"]
-        : ["Rank", "SKU", "Product", "Category", "Size", "Color", "Net Units Sold", "Net Revenue"];
+    if (activeTab === "top-moving") {
       exportToPDF({
-        filename: `best-selling-products-${bestPeriod}`,
-        title: "Best-Selling Products Ranking",
-        subtitle: `Period: ${bestPeriod} • Ranked by net units sold`,
-        headers,
-        rows: bestSellingData.ranked.map((item, idx) => {
-          const base = [
-            idx + 1,
-            item.code,
-            item.name,
-            item.category,
-            item.size,
-            item.color,
-            item.netUnitsSold,
-            formatBDT(item.netRevenue),
-          ];
-          return isOwner ? [...base, formatBDT(item.estimatedProfit)] : base;
-        }),
+        filename: `top-moving-products-${movingPeriod}`,
+        title: "Top Moving Products Report",
+        subtitle: `Period: ${movingPeriod} • Ranked by net units dispatched (pcs)`,
+        headers: [
+          "Rank",
+          "SKU",
+          "Product",
+          "Category",
+          "Size",
+          "Color",
+          "Units Out",
+          "Cust. Returns",
+          "Net Units Out",
+        ],
+        rows: topMovingData.ranked.map((item, idx) => [
+          idx + 1,
+          item.code,
+          item.name,
+          item.category,
+          item.size,
+          item.color,
+          `${item.unitsOut} pcs`,
+          `${item.unitsReturned} pcs`,
+          `${item.netUnitsOut} pcs`,
+        ]),
         company: state.company,
         orientation: "landscape",
       });
-      toast.success("Opened Best-Selling Products PDF");
+      toast.success("Opened Top Moving Products PDF");
       return;
     }
 
-    if (activeTab === "dues") {
+    if (activeTab === "courier") {
+      const rangeSubtitle =
+        courierFrom || courierTo
+          ? `Date Range: ${courierFrom ? formatDate(courierFrom) : "Start"} to ${courierTo ? formatDate(courierTo) : "Latest"}`
+          : "All recorded dates";
+      const courierLabel = selectedCourier === "all" ? "All Couriers" : selectedCourier;
+
       exportToPDF({
-        filename: `customer-supplier-dues-${todayISO()}`,
-        title: "Customer Due & Supplier Due Report",
-        subtitle: "Receivables & payables ledger summary in BDT",
-        headers: ["Type", "Code", "Shop Name", "Contact", "Opening Due", "Total Volume", "Total Paid", "Current Due", "Last Payment"],
-        rows: [
-          ...duesData.customers.map((c) => [
-            "Customer",
-            c.party.code,
-            c.party.shopName,
-            c.party.name,
-            formatBDT(c.acc?.openingDue ?? 0),
-            formatBDT(c.acc?.totalVolume ?? 0),
-            formatBDT(c.acc?.totalPaid ?? 0),
-            formatBDT(c.acc?.currentDue ?? 0),
-            c.acc?.lastPaymentDate ? formatDate(c.acc.lastPaymentDate) : "—",
-          ]),
-          ...duesData.suppliers.map((s) => [
-            "Supplier",
-            s.party.code,
-            s.party.shopName,
-            s.party.name,
-            formatBDT(s.acc?.openingDue ?? 0),
-            formatBDT(s.acc?.totalVolume ?? 0),
-            formatBDT(s.acc?.totalPaid ?? 0),
-            formatBDT(s.acc?.currentDue ?? 0),
-            s.acc?.lastPaymentDate ? formatDate(s.acc.lastPaymentDate) : "—",
-          ]),
-        ],
+        filename: `courier-dispatch-report-${todayISO()}`,
+        title: "Courier Dispatch Report",
+        subtitle: `${rangeSubtitle} • ${courierLabel} • Pure piece quantities`,
+        headers: ["Date", "Courier", "Dispatches", "Products / SKUs", "Total Qty Going (pcs)"],
+        rows:
+          courierData.byDateAndCourier.length > 0
+            ? courierData.byDateAndCourier.map((r) => [
+                formatDate(r.date),
+                r.courier,
+                r.dispatchCount,
+                r.products.join(", "),
+                `${r.totalUnits} pcs`,
+              ])
+            : [["—", "No dispatches in selected filter", 0, "—", "0 pcs"]],
         company: state.company,
+        summary: [
+          {
+            label: "Total Dispatched",
+            value: `${courierData.totalDispatchedUnits.toLocaleString("en-IN")} pcs`,
+          },
+          { label: "Total Dispatches", value: String(courierData.totalDispatches) },
+          { label: "Active Couriers", value: String(courierData.activeCouriers) },
+          {
+            label: "Top Courier",
+            value: courierData.topCourier
+              ? `${courierData.topCourier.courier} (${courierData.topCourier.totalUnits} pcs)`
+              : "—",
+          },
+        ],
         orientation: "landscape",
       });
-      toast.success("Opened Customer & Supplier Dues PDF");
+      toast.success("Opened Courier Dispatch PDF");
       return;
     }
 
     exportToPDF({
-      filename: `expense-salary-report-${todayISO()}`,
-      title: "Expense & Salary Disbursement Report",
-      subtitle: "Operating expenses by category and paid staff salaries in BDT",
-      headers: ["Category", "Entries", "Total Amount (BDT)"],
-      rows: [
-        ...expenseSalaryData.expByCategory.map((c) => [c.label, c.count, formatBDT(c.total)]),
-        ["TOTAL OPERATING EXPENSES", state.expenses.length, formatBDT(expenseSalaryData.totalExpenses)],
-        ["TOTAL PAID SALARIES", expenseSalaryData.salaryRows.filter((s) => s.status === "paid").length, formatBDT(expenseSalaryData.totalPaidSalary)],
-      ],
+      filename: `returns-damage-report-${todayISO()}`,
+      title: "Returns & Damage Loss Report",
+      subtitle: "Summary of customer returns, supplier returns, and damaged pieces by SKU",
+      headers: ["SKU", "Product", "Customer Returns (pcs)", "Supplier Returns (pcs)", "Damaged (pcs)"],
+      rows: returnsDamageData.bySku.map((r) => [
+        r.code,
+        r.name,
+        r.customerReturns,
+        r.supplierReturns,
+        r.damaged,
+      ]),
       company: state.company,
+      summary: [
+        { label: "Customer Returns", value: `${returnsDamageData.customerReturnPcs} pcs` },
+        { label: "Supplier Returns", value: `${returnsDamageData.supplierReturnPcs} pcs` },
+        {
+          label: "Damaged / Lost",
+          value: `${returnsDamageData.damagedPcs} pcs`,
+          tone: returnsDamageData.damagedPcs > 0 ? "danger" : "default",
+        },
+      ],
       orientation: "portrait",
     });
-    toast.success("Opened Expense & Salary PDF");
+    toast.success("Opened Returns & Damage Loss PDF");
   };
 
   return (
@@ -467,15 +739,15 @@ export function ReportsPage() {
       <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl lg:text-3xl">
-            Reports Center
+            Inventory Reports
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Six core financial, inventory, sales, due, and payroll reports, branded PDF ready.
+            Five pure stock, movement &amp; courier dispatch reports — all quantities in pieces, branded PDF ready.
           </p>
         </div>
         <div className="flex items-center gap-2 print:hidden">
           <button
-            onClick={handleExportCurrentCSV}
+            onClick={handleExportCurrentPDF}
             className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm"
           >
             <Download className="size-3.5 sm:size-4" />
@@ -492,56 +764,53 @@ export function ReportsPage() {
         <div className="card-surface p-1.5 sm:p-2 print:hidden">
           <TabsList className="flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto bg-transparent p-0">
             <TabsTrigger
-              value="daily-closing"
+              value="daily-movement"
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
-              1. Daily Sales & Cash Closing
-            </TabsTrigger>
-            <TabsTrigger
-              value="profit-loss"
-              className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
-            >
-              2. Profit & Loss {!isOwner && <Lock className="ml-1 size-3 opacity-60" />}
+              1. Daily Stock Movement
             </TabsTrigger>
             <TabsTrigger
               value="stock-report"
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
-              3. Stock & Low Stock
+              2. Stock &amp; Low Stock
             </TabsTrigger>
             <TabsTrigger
-              value="best-selling"
+              value="top-moving"
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
-              4. Best-Selling Products
+              3. Top Moving Products
             </TabsTrigger>
             <TabsTrigger
-              value="dues"
+              value="returns-damage"
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
-              5. Customer & Supplier Dues
+              4. Returns &amp; Damage Loss
             </TabsTrigger>
             <TabsTrigger
-              value="expense-salary"
+              value="courier"
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
-              6. Expense & Salary
+              5. Courier Dispatch
             </TabsTrigger>
           </TabsList>
         </div>
 
-        {/* TAB 1: DAILY SALES & CASH CLOSING */}
-        <TabsContent value="daily-closing" className="space-y-5">
+        {/* TAB 1: DAILY STOCK MOVEMENT */}
+        <TabsContent value="daily-movement" className="space-y-4 sm:space-y-5">
           <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
-              <h2 className="text-lg font-semibold">Daily Sales & Cash Closing</h2>
+              <h2 className="text-base font-semibold sm:text-lg">Daily Stock Movement</h2>
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                Showing Stock In, Stock Out, Returns, and Damage for {formatDate(selectedDate)}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="rounded-xl border bg-background px-3 py-2 text-sm outline-none"
+                className="rounded-xl border bg-background px-3 py-2 text-xs outline-none sm:text-sm"
               />
               <button
                 onClick={() => setSelectedDate(todayISO())}
@@ -549,390 +818,472 @@ export function ReportsPage() {
               >
                 Today
               </button>
-              {state.sales[0]?.date && state.sales[0].date !== selectedDate && (
+              {latestActivityDate !== selectedDate && (
                 <button
-                  onClick={() => setSelectedDate(state.sales[0]!.date)}
+                  onClick={() => setSelectedDate(latestActivityDate)}
                   className="rounded-xl bg-lime-soft px-3 py-2 text-xs font-medium hover:opacity-90"
                 >
-                  Latest sale ({formatDate(state.sales[0].date)})
+                  Latest ({formatDate(latestActivityDate)})
                 </button>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Invoices on date</p>
-              <p className="mt-2 text-2xl font-semibold">{dailyData.salesOnDate.length}</p>
-            </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Net sales</p>
-              <p className="mt-2 text-2xl font-semibold">{formatBDT(dailyData.netSales)}</p>
-            </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Collected on sales</p>
-              <p className="mt-2 text-2xl font-semibold text-success">
-                {formatBDT(dailyData.totalPaid)}
+          {/* 5-Card Selected-Day Totals Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Stock In</p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums text-success sm:mt-2 sm:text-2xl">
+                +{dailyData.summary.stockIn} pcs
               </p>
             </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Closing cash & bank</p>
-              <p className="mt-2 text-2xl font-semibold">{formatBDT(dailyData.totals.closing)}</p>
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Stock Out</p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                −{dailyData.summary.stockOut} pcs
+              </p>
+            </div>
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Returns</p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums text-success sm:mt-2 sm:text-2xl">
+                +{dailyData.summary.customerReturns} pcs
+              </p>
+            </div>
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Damaged</p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums text-destructive sm:mt-2 sm:text-2xl">
+                −{dailyData.summary.damaged} pcs
+              </p>
+            </div>
+            <div className="card-surface col-span-2 min-w-0 p-3.5 sm:p-5 lg:col-span-1">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Closing Stock</p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {closingStockOnSelectedDate.toLocaleString("en-IN")} pcs
+              </p>
             </div>
           </div>
 
-          {/* Account-wise Cash Closing Table */}
-          <section className="card-surface overflow-hidden p-5 sm:p-6">
-            <h3 className="text-base font-semibold">Cash & Bank Closing by Account</h3>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs uppercase text-muted-foreground">
-                  <tr>
-                    <th className="py-2.5 pr-4">Account</th>
-                    <th className="py-2.5 px-4 text-right">Opening</th>
-                    <th className="py-2.5 px-4 text-right">Money In</th>
-                    <th className="py-2.5 px-4 text-right">Money Out</th>
-                    <th className="py-2.5 pl-4 text-right">Closing Balance</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {dailyData.accountRows.map((r) => (
-                    <tr key={r.key}>
-                      <td className="py-3 pr-4 font-medium">{r.label}</td>
-                      <td className="py-3 px-4 text-right text-muted-foreground">
-                        {formatBDT(r.opening)}
-                      </td>
-                      <td className="py-3 px-4 text-right text-success">
-                        {r.moneyIn > 0 ? `+${formatBDT(r.moneyIn)}` : "—"}
-                      </td>
-                      <td className="py-3 px-4 text-right text-peach">
-                        {r.moneyOut > 0 ? `-${formatBDT(r.moneyOut)}` : "—"}
-                      </td>
-                      <td className="py-3 pl-4 text-right font-semibold">{formatBDT(r.closing)}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-muted/50 font-semibold">
-                    <td className="py-3 pr-4">Total</td>
-                    <td className="py-3 px-4 text-right">{formatBDT(dailyData.totals.opening)}</td>
-                    <td className="py-3 px-4 text-right text-success">
-                      +{formatBDT(dailyData.totals.moneyIn)}
-                    </td>
-                    <td className="py-3 px-4 text-right text-peach">
-                      -{formatBDT(dailyData.totals.moneyOut)}
-                    </td>
-                    <td className="py-3 pl-4 text-right">{formatBDT(dailyData.totals.closing)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+          {/* Selected-Day 4 Section Cards with Separate Export PDF Buttons */}
+          <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
+            {/* 1. Stock In on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Stock In on {formatDate(selectedDate)} ({dailyData.stockInRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedStockInPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Stock In PDF
+                </button>
+              </div>
+              {dailyData.stockInRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No stock received on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Ref</th>
+                        <th className="py-2 px-3">Supplier</th>
+                        <th className="py-2 px-3">Product</th>
+                        <th className="py-2 pl-3 text-right">Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.stockInRows.map((p) => (
+                        <tr key={p.id}>
+                          <td className="py-2.5 pr-3 font-medium">{p.billNo}</td>
+                          <td className="py-2.5 px-3">{p.supplierName}</td>
+                          <td className="py-2.5 px-3">
+                            {p.productName}{" "}
+                            <span className="text-muted-foreground">({p.productCode})</span>
+                          </td>
+                          <td className="py-2.5 pl-3 text-right font-semibold tabular-nums text-success">
+                            +{p.quantity} pcs
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t bg-muted/40 font-semibold">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 pr-3">
+                          Total Stock In
+                        </td>
+                        <td className="py-2.5 pl-3 text-right tabular-nums text-success">
+                          +{dailyData.summary.stockIn} pcs
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
 
-          {/* Daily Sales Breakdown */}
-          <section className="card-surface overflow-hidden p-5 sm:p-6">
-            <h3 className="text-base font-semibold">
-              Sales Breakdown ({formatDate(selectedDate)})
-            </h3>
-            {dailyData.salesOnDate.length === 0 ? (
-              <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-sm text-muted-foreground">
-                No sales invoices recorded on {formatDate(selectedDate)}.
+            {/* 2. Stock Out on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Stock Out on {formatDate(selectedDate)} ({dailyData.stockOutRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedStockOutPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Stock Out PDF
+                </button>
+              </div>
+              {dailyData.stockOutRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No stock dispatched on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Ref</th>
+                        <th className="py-2 px-2.5">Customer</th>
+                        <th className="py-2 px-2.5">Product</th>
+                        <th className="py-2 px-2.5">Courier</th>
+                        <th className="py-2 pl-2.5 text-right">Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.stockOutRows.map((s) => (
+                        <tr key={s.id}>
+                          <td className="py-2.5 pr-3 font-medium">{s.invoiceNo}</td>
+                          <td className="py-2.5 px-2.5">{s.customerName}</td>
+                          <td className="py-2.5 px-2.5">
+                            {s.productName}{" "}
+                            <span className="text-muted-foreground">({s.productCode})</span>
+                          </td>
+                          <td className="py-2.5 px-2.5 text-muted-foreground">
+                            {s.courier?.trim() || "Direct Pickup"}
+                          </td>
+                          <td className="py-2.5 pl-2.5 text-right font-semibold tabular-nums text-peach">
+                            −{s.quantity} pcs
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t bg-muted/40 font-semibold">
+                      <tr>
+                        <td colSpan={4} className="py-2.5 pr-3">
+                          Total Stock Out
+                        </td>
+                        <td className="py-2.5 pl-2.5 text-right tabular-nums text-peach">
+                          −{dailyData.summary.stockOut} pcs
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 3. Returns on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Returns on {formatDate(selectedDate)} ({dailyData.returnRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedReturnsPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Returns PDF
+                </button>
+              </div>
+              {dailyData.returnRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No returns recorded on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Type</th>
+                        <th className="py-2 px-3">Ref</th>
+                        <th className="py-2 px-3">Product</th>
+                        <th className="py-2 pl-3 text-right">Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.returnRows.map((r) => (
+                        <tr key={r.id}>
+                          <td className="py-2.5 pr-3 font-medium">
+                            {r.type === "sales_return" ? "Customer" : "Supplier"}
+                          </td>
+                          <td className="py-2.5 px-3 text-muted-foreground">{r.originalRef}</td>
+                          <td className="py-2.5 px-3">
+                            {r.productName}{" "}
+                            <span className="text-muted-foreground">({r.productCode})</span>
+                          </td>
+                          <td
+                            className={`py-2.5 pl-3 text-right font-semibold tabular-nums ${
+                              r.type === "sales_return" ? "text-success" : "text-peach"
+                            }`}
+                          >
+                            {r.type === "sales_return" ? "+" : "−"}
+                            {r.quantity} pcs
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t bg-muted/40 font-semibold">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 pr-3">
+                          Net Returns Impact
+                        </td>
+                        <td className="py-2.5 pl-3 text-right tabular-nums">
+                          {dailyData.summary.customerReturns - dailyData.summary.supplierReturns >= 0
+                            ? "+"
+                            : "−"}
+                          {Math.abs(
+                            dailyData.summary.customerReturns - dailyData.summary.supplierReturns,
+                          )}{" "}
+                          pcs
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 4. Damaged / Lost on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Damaged / Lost on {formatDate(selectedDate)} ({dailyData.damageRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedDamagedPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Damaged PDF
+                </button>
+              </div>
+              {dailyData.damageRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No damaged or lost stock recorded on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Product</th>
+                        <th className="py-2 px-3">Reason</th>
+                        <th className="py-2 pl-3 text-right">Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.damageRows.map((d) => (
+                        <tr key={d.id}>
+                          <td className="py-2.5 pr-3 font-medium">
+                            {d.productName}{" "}
+                            <span className="text-muted-foreground">({d.productCode})</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-muted-foreground">{d.reason}</td>
+                          <td className="py-2.5 pl-3 text-right font-semibold tabular-nums text-destructive">
+                            −{d.quantity} pcs
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t bg-muted/40 font-semibold">
+                      <tr>
+                        <td colSpan={2} className="py-2.5 pr-3">
+                          Total Damaged / Lost
+                        </td>
+                        <td className="py-2.5 pl-3 text-right tabular-nums text-destructive">
+                          −{dailyData.summary.damaged} pcs
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* All Days Totals Summary Table */}
+          <section className="card-surface overflow-hidden p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold">All Days Totals Summary</h3>
+                <p className="text-xs text-muted-foreground">
+                  Per-date stock totals across all recorded days with running closing stock
+                </p>
+              </div>
+              <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium tabular-nums">
+                {dailyTotalsList.length} active day(s)
+              </span>
+            </div>
+
+            {dailyTotalsList.length === 0 ? (
+              <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                No stock movement dates recorded yet.
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
+                <table className="w-full min-w-[740px] text-left text-xs sm:text-sm">
+                  <thead className="border-b text-[11px] uppercase text-muted-foreground">
                     <tr>
-                      <th className="py-2.5 pr-4">Invoice</th>
-                      <th className="py-2.5 px-3">Customer</th>
-                      <th className="py-2.5 px-3">Product</th>
-                      <th className="py-2.5 px-3 text-right">Qty</th>
-                      <th className="py-2.5 px-3 text-right">Total</th>
-                      <th className="py-2.5 px-3 text-right">Paid</th>
-                      <th className="py-2.5 pl-3 text-right">Due</th>
+                      <th className="py-2.5 pr-3">Date</th>
+                      <th className="py-2.5 px-2.5 text-right">Stock In (+pcs)</th>
+                      <th className="py-2.5 px-2.5 text-right">Stock Out (−pcs)</th>
+                      <th className="py-2.5 px-2.5 text-right">Returns (+pcs)</th>
+                      <th className="py-2.5 px-2.5 text-right">Damaged (−pcs)</th>
+                      <th className="py-2.5 px-2.5 text-right">Net Change</th>
+                      <th className="py-2.5 px-2.5 text-right">Closing Stock</th>
+                      <th className="py-2.5 pl-2.5 text-right print:hidden">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
-                    {dailyData.salesOnDate.map((s) => (
-                      <tr key={s.id}>
-                        <td className="py-2.5 pr-4 font-medium">{s.invoiceNo}</td>
-                        <td className="py-2.5 px-3">{s.customerName}</td>
-                        <td className="py-2.5 px-3">
-                          {s.productName}{" "}
-                          <span className="text-xs text-muted-foreground">({s.productCode})</span>
-                        </td>
-                        <td className="py-2.5 px-3 text-right">{s.quantity}</td>
-                        <td className="py-2.5 px-3 text-right font-medium">
-                          {formatBDT(s.total)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-success">
-                          {formatBDT(s.paid)}
-                        </td>
-                        <td className="py-2.5 pl-3 text-right text-peach">
-                          {s.due > 0 ? formatBDT(s.due) : "—"}
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y tabular-nums">
+                    {dailyTotalsList.map((day) => {
+                      const isSelected = day.date === selectedDate;
+                      return (
+                        <tr
+                          key={day.date}
+                          className={isSelected ? "bg-lime-soft/35" : "hover:bg-muted/40"}
+                        >
+                          <td className="whitespace-nowrap py-2.5 pr-3 font-medium">
+                            {formatDate(day.date)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-success">
+                            {day.stockInUnits > 0 ? `+${day.stockInUnits}` : "—"}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-peach">
+                            {day.stockOutUnits > 0 ? `−${day.stockOutUnits}` : "—"}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-success">
+                            {day.customerReturnsUnits > 0 ? `+${day.customerReturnsUnits}` : "—"}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-destructive">
+                            {day.damagedUnits > 0 ? `−${day.damagedUnits}` : "—"}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-medium ${
+                              day.netMovement > 0
+                                ? "text-success"
+                                : day.netMovement < 0
+                                  ? "text-peach"
+                                  : "text-muted-foreground"
+                            }`}
+                          >
+                            {day.netMovement > 0
+                              ? `+${day.netMovement}`
+                              : day.netMovement < 0
+                                ? `−${Math.abs(day.netMovement)}`
+                                : "0"}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-semibold">
+                            {day.closingStockOnDate.toLocaleString("en-IN")} pcs
+                          </td>
+                          <td className="whitespace-nowrap py-2.5 pl-2.5 text-right print:hidden">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDate(day.date)}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                                  isSelected
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "bg-card hover:bg-accent"
+                                }`}
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExportSingleDayPDF(day)}
+                                className="inline-flex items-center gap-1 rounded-lg border bg-card px-2.5 py-1 text-[11px] font-medium transition hover:bg-accent"
+                              >
+                                <Download className="size-3" />
+                                Export Day PDF
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
+                  <tfoot className="border-t-2 bg-muted/50 font-semibold tabular-nums">
+                    <tr>
+                      <td className="py-3 pr-3">Grand Totals</td>
+                      <td className="py-3 px-2.5 text-right text-success">
+                        +{dailyGrandTotals.stockInUnits.toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-2.5 text-right text-peach">
+                        −{dailyGrandTotals.stockOutUnits.toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-2.5 text-right text-success">
+                        +{dailyGrandTotals.customerReturnsUnits.toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-2.5 text-right text-destructive">
+                        −{dailyGrandTotals.damagedUnits.toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-2.5 text-right">
+                        {dailyGrandTotals.netMovement >= 0 ? "+" : "−"}
+                        {Math.abs(dailyGrandTotals.netMovement).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-2.5 text-right">
+                        {dailyGrandTotals.latestClosing.toLocaleString("en-IN")} pcs
+                      </td>
+                      <td className="py-3 pl-2.5 print:hidden" />
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             )}
           </section>
         </TabsContent>
 
-        {/* TAB 2: PROFIT & LOSS (OWNER ONLY) */}
-        <TabsContent value="profit-loss" className="space-y-5">
-          {!isOwner ? (
-            <div className="card-surface flex flex-col items-center justify-center p-12 text-center">
-              <div className="grid size-14 place-items-center rounded-2xl bg-peach-soft text-peach">
-                <ShieldAlert className="size-7" />
-              </div>
-              <h2 className="mt-4 text-xl font-semibold">Owner Access Required</h2>
-              <p className="mt-2 max-w-md text-sm text-muted-foreground">
-                Profit &amp; Loss statements, COGS, Gross Profit, and Net Profit are restricted to
-                the <strong>Owner</strong> role. Switch to Owner in Settings or the sidebar profile
-                menu to view financial profitability.
+        {/* TAB 2: STOCK & LOW STOCK REPORT */}
+        <TabsContent value="stock-report" className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Total SKUs</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {stockReport.rows.length}
               </p>
             </div>
-          ) : (
-            <>
-              <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-                <div>
-                  <h2 className="text-lg font-semibold">
-                    {pnlMode === "monthly"
-                      ? `Monthly Profit & Loss — ${formatDate(selectedMonth)}`
-                      : `Yearly Profit & Loss — ${selectedMonth.slice(0, 4)}`}
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    Standard garment trading waterfall (Formulas 1–3)
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 print:hidden">
-                  <div className="flex rounded-full bg-muted p-1">
-                    {(["monthly", "yearly"] as const).map((m) => (
-                      <button
-                        key={m}
-                        onClick={() => setPnlMode(m)}
-                        className={`rounded-full px-4 py-1 text-xs font-medium capitalize transition ${
-                          pnlMode === m
-                            ? "bg-primary text-primary-foreground"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                  {pnlMode === "monthly" && (
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(e.target.value)}
-                      className="rounded-xl border bg-background px-3 py-1.5 text-sm outline-none"
-                    >
-                      {availableMonths.map((ym) => (
-                        <option key={ym} value={ym}>
-                          {formatDate(ym)}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid gap-5 xl:grid-cols-[1.2fr_1fr]">
-                {/* Waterfall Table */}
-                <section className="card-surface p-5 sm:p-6">
-                  <h3 className="text-base font-semibold">Income Statement Waterfall</h3>
-                  <div className="mt-4 divide-y text-sm">
-                    <PnlRow label="Gross Sales" amount={pnlSummary.grossSales} />
-                    <PnlRow label="Less: Sales Discounts" amount={-pnlSummary.totalDiscounts} muted />
-                    <PnlRow label="Less: Sales Returns" amount={-pnlSummary.salesReturns} muted />
-                    <PnlRow label="= Net Sales" amount={pnlSummary.netSales} bold highlight />
-                    <PnlRow
-                      label="Less: Cost of Goods Sold (COGS incl. transport)"
-                      amount={-pnlSummary.cogs}
-                      muted
-                    />
-                    <PnlRow
-                      label="= Gross Profit"
-                      amount={pnlSummary.grossProfit}
-                      sub={
-                        pnlSummary.netSales > 0
-                          ? `${Math.round((pnlSummary.grossProfit / pnlSummary.netSales) * 1000) / 10}% margin`
-                          : undefined
-                      }
-                      bold
-                      highlight
-                    />
-                    <PnlRow label="Plus: Other Income" amount={pnlSummary.otherIncome} positive />
-                    <PnlRow
-                      label="Less: Operating Expenses (7 categories)"
-                      amount={-pnlSummary.totalExpenses}
-                      muted
-                    />
-                    <PnlRow
-                      label="Less: Staff Salaries (Paid)"
-                      amount={-pnlSummary.totalSalaries}
-                      muted
-                    />
-                    <PnlRow
-                      label="Less: Damage / Spoilage Loss"
-                      amount={-pnlSummary.totalDamageLoss}
-                      muted
-                    />
-                    <PnlRow
-                      label="Less: Loan Interest Paid"
-                      amount={-pnlSummary.totalLoanInterest}
-                      muted
-                    />
-                    <div className="flex items-center justify-between rounded-2xl bg-lime-soft/70 px-4 py-3.5 font-semibold">
-                      <div>
-                        <span className="text-base">= Net Profit</span>
-                        {pnlSummary.netSales > 0 && (
-                          <span className="ml-2 text-xs font-medium text-muted-foreground">
-                            ({Math.round((pnlSummary.netProfit / pnlSummary.netSales) * 1000) / 10}%
-                            net margin)
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-lg ${
-                          pnlSummary.netProfit >= 0 ? "text-success" : "text-destructive"
-                        }`}
-                      >
-                        {formatBDT(pnlSummary.netProfit)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Non-Expense Memo Box */}
-                  <div className="mt-5 rounded-2xl border bg-muted/50 p-4">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Non-Expense Cash Flow Memo (Excluded from Net Profit)
-                    </p>
-                    <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Owner Investments</p>
-                        <p className="font-semibold text-success">
-                          {formatBDT(pnlSummary.ownerInvestments)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Owner Withdrawals</p>
-                        <p className="font-semibold text-peach">
-                          {formatBDT(pnlSummary.ownerWithdrawals)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Loan Principal Repaid</p>
-                        <p className="font-semibold">
-                          {formatBDT(pnlSummary.loanPrincipalRepaid)}
-                        </p>
-                      </div>
-                    </div>
-                    <p className="mt-2.5 text-xs text-muted-foreground">
-                      Owner withdrawals and loan principal repayments reduce Cash/Bank balances only
-                      — they are never counted as business expenses. Remaining loan principal:{" "}
-                      <strong className="text-foreground">
-                        {formatBDT(pnlSummary.loanRemainingBalance)}
-                      </strong>
-                      .
-                    </p>
-                  </div>
-                </section>
-
-                {/* Monthly Revenue vs Expenses vs Net Profit Chart */}
-                <section className="card-surface flex flex-col p-5 sm:p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-base font-semibold">Monthly Revenue, Costs &amp; Profit</h3>
-                      <p className="text-xs text-muted-foreground">Last 6 months trend (BDT)</p>
-                    </div>
-                    <TrendingUp className="size-4 text-success" />
-                  </div>
-                  <div className="mt-4 h-56 w-full flex-1 sm:h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={monthlyPnlChart}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                        <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                        <YAxis
-                          tick={{ fontSize: 11 }}
-                          tickFormatter={(v) => formatCompactBDT(Number(v))}
-                        />
-                        <Tooltip
-                          formatter={(value: number) => formatBDT(value)}
-                          contentStyle={{
-                            borderRadius: 12,
-                            border: "1px solid var(--border)",
-                            background: "var(--card)",
-                          }}
-                        />
-                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                        <Bar
-                          dataKey="netSales"
-                          name="Net Sales"
-                          fill="oklch(0.2 0.008 110)"
-                          radius={[6, 6, 0, 0]}
-                          isAnimationActive
-                          animationDuration={850}
-                          animationEasing="ease-out"
-                        />
-                        <Bar
-                          dataKey="expenses"
-                          name="OpEx + Salaries"
-                          fill="oklch(0.75 0.1 50)"
-                          radius={[6, 6, 0, 0]}
-                          isAnimationActive
-                          animationDuration={900}
-                          animationBegin={100}
-                          animationEasing="ease-out"
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="netProfit"
-                          name="Net Profit"
-                          stroke="oklch(0.55 0.15 145)"
-                          strokeWidth={2.5}
-                          dot={{ r: 4 }}
-                          isAnimationActive
-                          animationDuration={1000}
-                          animationBegin={180}
-                          animationEasing="ease-out"
-                        />
-                      </ComposedChart>
-                    </ResponsiveContainer>
-                  </div>
-                </section>
-              </div>
-            </>
-          )}
-        </TabsContent>
-
-        {/* TAB 3: STOCK & LOW STOCK REPORT */}
-        <TabsContent value="stock-report" className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Total SKUs</p>
-              <p className="mt-2 text-2xl font-semibold">{stockReport.rows.length}</p>
-            </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Total Units in Hand</p>
-              <p className="mt-2 text-2xl font-semibold">
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Total Units in Hand</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
                 {stockReport.totalUnits.toLocaleString("en-IN")} pcs
               </p>
             </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Total Stock Valuation</p>
-              <p className="mt-2 text-2xl font-semibold">{formatBDT(stockReport.totalValue)}</p>
-            </div>
-            <div className="card-surface p-4 sm:p-5">
-              <p className="text-xs text-muted-foreground">Low-Stock Reorder Items</p>
-              <p className="mt-2 text-2xl font-semibold text-peach">
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Low-Stock SKUs</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums text-peach sm:mt-2 sm:text-2xl">
                 {stockReport.lowStockRows.length}
+              </p>
+            </div>
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Out-of-Stock SKUs</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums text-destructive sm:mt-2 sm:text-2xl">
+                {stockReport.outOfStockCount}
               </p>
             </div>
           </div>
 
           {stockReport.lowStockRows.length > 0 && (
-            <section className="card-surface border border-peach/30 bg-peach-soft/25 p-5 sm:p-6">
+            <section className="card-surface border border-peach/30 bg-peach-soft/25 p-4 sm:p-6">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="size-5 text-peach" />
                 <h3 className="text-base font-semibold">Low-Stock Reorder List</h3>
@@ -941,19 +1292,19 @@ export function ReportsPage() {
                 {stockReport.lowStockRows.map((r) => (
                   <div key={r.product.id} className="rounded-2xl border bg-card p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-muted-foreground">
+                      <span className="font-mono text-xs font-semibold text-muted-foreground">
                         {r.product.code}
                       </span>
-                      <span className="rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-semibold text-peach">
+                      <span className="rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-semibold tabular-nums text-peach">
                         {r.currentStock} left (min {r.product.lowStockLimit})
                       </span>
                     </div>
-                    <p className="mt-1 font-medium">
+                    <p className="mt-1 text-sm font-medium">
                       {r.product.name} ({r.product.size}, {r.product.color})
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Suggested reorder: +{Math.max(20, r.product.lowStockLimit * 2 - r.currentStock)}{" "}
-                      {r.product.unit}s
+                      Suggested restock: +
+                      {Math.max(20, r.product.lowStockLimit * 2 - r.currentStock)} {r.product.unit}s
                     </p>
                   </div>
                 ))}
@@ -961,46 +1312,62 @@ export function ReportsPage() {
             </section>
           )}
 
-          <section className="card-surface overflow-hidden p-5 sm:p-6">
-            <h3 className="text-base font-semibold">Complete Stock Valuation Table</h3>
+          <section className="card-surface overflow-hidden p-4 sm:p-6">
+            <h3 className="text-base font-semibold">Complete SKU Stock Ledger</h3>
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs uppercase text-muted-foreground">
+              <table className="w-full min-w-[760px] text-left text-xs sm:text-sm">
+                <thead className="border-b text-[11px] uppercase text-muted-foreground">
                   <tr>
                     <th className="py-2.5 pr-3">SKU</th>
-                    <th className="py-2.5 px-3">Product</th>
-                    <th className="py-2.5 px-3">Variant</th>
-                    <th className="py-2.5 px-3 text-right">Opening</th>
-                    <th className="py-2.5 px-3 text-right">Purchased</th>
-                    <th className="py-2.5 px-3 text-right">Sold</th>
-                    <th className="py-2.5 px-3 text-right">Current</th>
-                    <th className="py-2.5 px-3 text-right">Avg Cost</th>
-                    <th className="py-2.5 pl-3 text-right">Valuation</th>
+                    <th className="py-2.5 px-2.5">Product</th>
+                    <th className="py-2.5 px-2.5">Variant</th>
+                    <th className="py-2.5 px-2 text-right">Opening</th>
+                    <th className="py-2.5 px-2 text-right">In</th>
+                    <th className="py-2.5 px-2 text-right">Out</th>
+                    <th className="py-2.5 px-2 text-right">Cust Ret</th>
+                    <th className="py-2.5 px-2 text-right">Sup Ret</th>
+                    <th className="py-2.5 px-2 text-right">Damaged</th>
+                    <th className="py-2.5 px-2 text-right">Current</th>
+                    <th className="py-2.5 px-2 text-right">Limit</th>
+                    <th className="py-2.5 pl-2 text-right">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y tabular-nums">
                   {stockReport.rows.map((r) => (
                     <tr key={r.product.id}>
                       <td className="py-2.5 pr-3 font-mono text-xs">{r.product.code}</td>
-                      <td className="py-2.5 px-3 font-medium">{r.product.name}</td>
-                      <td className="py-2.5 px-3 text-muted-foreground">
+                      <td className="py-2.5 px-2.5 font-medium">{r.product.name}</td>
+                      <td className="py-2.5 px-2.5 text-muted-foreground">
                         {r.product.size} · {r.product.color}
                       </td>
-                      <td className="py-2.5 px-3 text-right">{r.opening}</td>
-                      <td className="py-2.5 px-3 text-right text-success">+{r.purchased}</td>
-                      <td className="py-2.5 px-3 text-right text-peach">-{r.sold}</td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2.5 px-2 text-right">{r.opening}</td>
+                      <td className="py-2.5 px-2 text-right text-success">+{r.purchased}</td>
+                      <td className="py-2.5 px-2 text-right text-peach">−{r.sold}</td>
+                      <td className="py-2.5 px-2 text-right">
+                        {r.salesReturned > 0 ? `+${r.salesReturned}` : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-right">
+                        {r.purchaseReturned > 0 ? `−${r.purchaseReturned}` : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-destructive">
+                        {r.damaged > 0 ? `−${r.damaged}` : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold">{r.currentStock}</td>
+                      <td className="py-2.5 px-2 text-right text-muted-foreground">
+                        {r.product.lowStockLimit}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right">
                         <span
-                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                            r.isLowStock ? "bg-peach-soft text-peach" : "bg-lime-soft text-foreground"
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            r.isOutOfStock
+                              ? "bg-destructive/15 text-destructive"
+                              : r.isLowStock
+                                ? "bg-peach-soft text-peach"
+                                : "bg-lime-soft text-foreground"
                           }`}
                         >
-                          {r.currentStock}
+                          {r.isOutOfStock ? "Out" : r.isLowStock ? "Low" : "OK"}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right">{formatBDT(r.avgUnitCost)}</td>
-                      <td className="py-2.5 pl-3 text-right font-semibold">
-                        {formatBDT(r.stockValue)}
                       </td>
                     </tr>
                   ))}
@@ -1010,13 +1377,13 @@ export function ReportsPage() {
           </section>
         </TabsContent>
 
-        {/* TAB 4: BEST-SELLING PRODUCTS */}
-        <TabsContent value="best-selling" className="space-y-5">
+        {/* TAB 3: TOP MOVING PRODUCTS */}
+        <TabsContent value="top-moving" className="space-y-4 sm:space-y-5">
           <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
-              <h2 className="text-lg font-semibold">Best-Selling Products</h2>
-              <p className="text-sm text-muted-foreground">
-                Ranked by net units sold and net revenue
+              <h2 className="text-base font-semibold sm:text-lg">Top Moving Products</h2>
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                Ranked by net units dispatched (Stock Out minus Customer Returns)
               </p>
             </div>
             <div className="flex rounded-full bg-muted p-1 print:hidden">
@@ -1029,9 +1396,9 @@ export function ReportsPage() {
               ).map((p) => (
                 <button
                   key={p.id}
-                  onClick={() => setBestPeriod(p.id)}
+                  onClick={() => setMovingPeriod(p.id)}
                   className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
-                    bestPeriod === p.id
+                    movingPeriod === p.id
                       ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
@@ -1042,23 +1409,23 @@ export function ReportsPage() {
             </div>
           </div>
 
-          <div className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
-            <section className="card-surface overflow-hidden p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Product Performance Ranking</h3>
+          <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.5fr_1fr]">
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <h3 className="text-base font-semibold">SKU Movement Ranking</h3>
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b text-[11px] uppercase text-muted-foreground">
                     <tr>
                       <th className="py-2.5 pr-2">#</th>
                       <th className="py-2.5 px-3">Product</th>
                       <th className="py-2.5 px-3">Category</th>
-                      <th className="py-2.5 px-3 text-right">Net Units</th>
-                      <th className="py-2.5 px-3 text-right">Net Revenue</th>
-                      {isOwner && <th className="py-2.5 pl-3 text-right">Est. Profit</th>}
+                      <th className="py-2.5 px-3 text-right">Units Out</th>
+                      <th className="py-2.5 px-3 text-right">Returned</th>
+                      <th className="py-2.5 pl-3 text-right">Net Out</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
-                    {bestSellingData.ranked.map((item, i) => (
+                  <tbody className="divide-y tabular-nums">
+                    {topMovingData.ranked.map((item, i) => (
                       <tr key={item.productId}>
                         <td className="py-2.5 pr-2 font-semibold text-muted-foreground">{i + 1}</td>
                         <td className="py-2.5 px-3">
@@ -1068,17 +1435,13 @@ export function ReportsPage() {
                           </p>
                         </td>
                         <td className="py-2.5 px-3">{item.category}</td>
-                        <td className="py-2.5 px-3 text-right font-semibold">
-                          {item.netUnitsSold} pcs
+                        <td className="py-2.5 px-3 text-right">{item.unitsOut} pcs</td>
+                        <td className="py-2.5 px-3 text-right text-muted-foreground">
+                          {item.unitsReturned > 0 ? `${item.unitsReturned} pcs` : "—"}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-medium">
-                          {formatBDT(item.netRevenue)}
+                        <td className="py-2.5 pl-3 text-right font-semibold">
+                          {item.netUnitsOut} pcs
                         </td>
-                        {isOwner && (
-                          <td className="py-2.5 pl-3 text-right font-medium text-success">
-                            {formatBDT(item.estimatedProfit)}
-                          </td>
-                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -1086,37 +1449,29 @@ export function ReportsPage() {
               </div>
             </section>
 
-            <section className="card-surface flex flex-col p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Category Breakdown</h3>
-              <p className="text-xs text-muted-foreground">Net revenue by garment category</p>
+            <section className="card-surface flex flex-col p-4 sm:p-6">
+              <h3 className="text-base font-semibold">Movement by Category (pcs)</h3>
               <div className="mt-4 h-56 w-full sm:h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={bestSellingData.byCategory}>
+                  <BarChart data={topMovingData.byCategory}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="category" tick={{ fontSize: 12 }} />
-                    <YAxis
-                      tick={{ fontSize: 11 }}
-                      tickFormatter={(v) => formatCompactBDT(Number(v))}
-                    />
-                    <Tooltip formatter={(value: number) => formatBDT(value)} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(value: number) => `${value} pcs`} />
                     <Bar
-                      dataKey="revenue"
-                      name="Net Revenue"
+                      dataKey="netUnitsOut"
+                      name="Net Units Out"
                       fill="oklch(0.2 0.008 110)"
                       radius={[8, 8, 0, 0]}
-                      isAnimationActive
-                      animationDuration={850}
-                      animationEasing="ease-out"
                     />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="mt-4 divide-y border-t pt-3 text-sm">
-                {bestSellingData.byCategory.map((c) => (
+              <div className="mt-4 divide-y border-t pt-3 text-xs sm:text-sm">
+                {topMovingData.byCategory.map((c) => (
                   <div key={c.category} className="flex items-center justify-between py-2">
                     <span className="font-medium">{c.category}</span>
-                    <span className="text-xs text-muted-foreground">{c.units} pcs</span>
-                    <span className="font-semibold">{formatBDT(c.revenue)}</span>
+                    <span className="font-semibold tabular-nums">{c.netUnitsOut} pcs</span>
                   </div>
                 ))}
               </div>
@@ -1124,104 +1479,98 @@ export function ReportsPage() {
           </div>
         </TabsContent>
 
-        {/* TAB 5: CUSTOMER DUE & SUPPLIER DUE */}
-        <TabsContent value="dues" className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Total Customer Receivables</p>
-              <p className="mt-2 text-2xl font-semibold text-success">
-                {formatBDT(duesData.totalReceivable)}
+        {/* TAB 4: RETURNS & DAMAGE LOSS REPORT */}
+        <TabsContent value="returns-damage" className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Customer Returns</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums text-success sm:mt-2 sm:text-2xl">
+                +{returnsDamageData.customerReturnPcs} pcs
               </p>
             </div>
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Total Supplier Payables</p>
-              <p className="mt-2 text-2xl font-semibold text-peach">
-                {formatBDT(duesData.totalPayable)}
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Supplier Returns</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums text-peach sm:mt-2 sm:text-2xl">
+                −{returnsDamageData.supplierReturnPcs} pcs
               </p>
             </div>
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Net Position (Receivable − Payable)</p>
-              <p
-                className={`mt-2 text-2xl font-semibold ${
-                  duesData.netPosition >= 0 ? "text-success" : "text-peach"
-                }`}
-              >
-                {formatBDT(duesData.netPosition)}
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Damaged / Lost</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums text-destructive sm:mt-2 sm:text-2xl">
+                −{returnsDamageData.damagedPcs} pcs
+              </p>
+            </div>
+            <div className="card-surface p-3.5 sm:p-5">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Affected SKUs</p>
+              <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {returnsDamageData.affectedSkus}
               </p>
             </div>
           </div>
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            {/* Customer Receivables */}
-            <section className="card-surface overflow-hidden p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Customer Receivables</h3>
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
-                    <tr>
-                      <th className="py-2 pr-3">Customer</th>
-                      <th className="py-2 px-2 text-right">Sales</th>
-                      <th className="py-2 px-2 text-right">Paid</th>
-                      <th className="py-2 pl-2 text-right">Due</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {duesData.customers.map(({ party, acc }) => (
-                      <tr key={party.id}>
-                        <td className="py-2.5 pr-3">
-                          <p className="font-medium">{party.shopName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {party.name} · Last paid:{" "}
-                            {acc?.lastPaymentDate ? formatDate(acc.lastPaymentDate) : "—"}
-                          </p>
-                        </td>
-                        <td className="py-2.5 px-2 text-right">
-                          {formatBDT(acc?.totalVolume ?? 0)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-success">
-                          {formatBDT(acc?.totalPaid ?? 0)}
-                        </td>
-                        <td className="py-2.5 pl-2 text-right font-semibold text-peach">
-                          {formatBDT(acc?.currentDue ?? 0)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
+            {/* Recharts SKU Breakdown */}
+            <section className="card-surface p-4 sm:p-6">
+              <h3 className="text-base font-semibold">Returns &amp; Damage by SKU (pcs)</h3>
+              <div className="mt-4 h-56 w-full sm:h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={returnsDamageData.bySku.slice(0, 8)}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis dataKey="code" tick={{ fontSize: 10 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(value: number) => `${value} pcs`} />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Bar
+                      dataKey="customerReturns"
+                      name="Cust. Returns"
+                      fill="oklch(0.55 0.13 150)"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="supplierReturns"
+                      name="Sup. Returns"
+                      fill="oklch(0.6 0.12 45)"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="damaged"
+                      name="Damaged"
+                      fill="oklch(0.6 0.2 27)"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </section>
 
-            {/* Supplier Payables */}
-            <section className="card-surface overflow-hidden p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Supplier Payables</h3>
+            {/* SKU Summary Table */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6">
+              <h3 className="text-base font-semibold">SKU Returns &amp; Damage Summary</h3>
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b text-[11px] uppercase text-muted-foreground">
                     <tr>
-                      <th className="py-2 pr-3">Supplier</th>
-                      <th className="py-2 px-2 text-right">Purchases</th>
-                      <th className="py-2 px-2 text-right">Paid</th>
-                      <th className="py-2 pl-2 text-right">Payable</th>
+                      <th className="py-2 pr-3">Product</th>
+                      <th className="py-2 px-2 text-right">Cust Ret</th>
+                      <th className="py-2 px-2 text-right">Sup Ret</th>
+                      <th className="py-2 pl-2 text-right">Damaged</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
-                    {duesData.suppliers.map(({ party, acc }) => (
-                      <tr key={party.id}>
+                  <tbody className="divide-y tabular-nums">
+                    {returnsDamageData.bySku.map((r) => (
+                      <tr key={r.productId}>
                         <td className="py-2.5 pr-3">
-                          <p className="font-medium">{party.shopName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {party.name} · Last paid:{" "}
-                            {acc?.lastPaymentDate ? formatDate(acc.lastPaymentDate) : "—"}
-                          </p>
-                        </td>
-                        <td className="py-2.5 px-2 text-right">
-                          {formatBDT(acc?.totalVolume ?? 0)}
+                          <p className="font-medium">{r.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">{r.code}</p>
                         </td>
                         <td className="py-2.5 px-2 text-right text-success">
-                          {formatBDT(acc?.totalPaid ?? 0)}
+                          {r.customerReturns > 0 ? `+${r.customerReturns}` : "—"}
                         </td>
-                        <td className="py-2.5 pl-2 text-right font-semibold text-peach">
-                          {formatBDT(acc?.currentDue ?? 0)}
+                        <td className="py-2.5 px-2 text-right text-peach">
+                          {r.supplierReturns > 0 ? `−${r.supplierReturns}` : "—"}
+                        </td>
+                        <td className="py-2.5 pl-2 text-right font-semibold text-destructive">
+                          {r.damaged > 0 ? `−${r.damaged}` : "—"}
                         </td>
                       </tr>
                     ))}
@@ -1232,49 +1581,149 @@ export function ReportsPage() {
           </div>
         </TabsContent>
 
-        {/* TAB 6: EXPENSE & SALARY REPORTS */}
-        <TabsContent value="expense-salary" className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Total Operating Expenses</p>
-              <p className="mt-2 text-2xl font-semibold">
-                {formatBDT(expenseSalaryData.totalExpenses)}
+        {/* TAB 5: COURIER DISPATCH */}
+        <TabsContent value="courier" className="space-y-4 sm:space-y-5">
+          {/* Filter bar */}
+          <div className="card-surface flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-5 print:hidden">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs text-muted-foreground">From</label>
+                <input
+                  type="date"
+                  value={courierFrom}
+                  onChange={(e) => setCourierFrom(e.target.value)}
+                  className="rounded-xl border bg-background px-2.5 py-1.5 text-xs outline-none sm:text-sm"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs text-muted-foreground">To</label>
+                <input
+                  type="date"
+                  value={courierTo}
+                  onChange={(e) => setCourierTo(e.target.value)}
+                  className="rounded-xl border bg-background px-2.5 py-1.5 text-xs outline-none sm:text-sm"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCourierFrom("");
+                    setCourierTo("");
+                  }}
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                    !courierFrom && !courierTo
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-muted hover:bg-accent"
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCourierFrom("2026-11-01");
+                    setCourierTo("2026-11-30");
+                  }}
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                    courierFrom === "2026-11-01" && courierTo === "2026-11-30"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-muted hover:bg-accent"
+                  }`}
+                >
+                  Nov 2026
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = todayISO();
+                    setCourierFrom(t);
+                    setCourierTo(t);
+                  }}
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                    courierFrom === todayISO() && courierTo === todayISO()
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-muted hover:bg-accent"
+                  }`}
+                >
+                  Today
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-muted-foreground">Courier</label>
+              <select
+                value={selectedCourier}
+                onChange={(e) => setSelectedCourier(e.target.value)}
+                className="flex-1 rounded-xl border bg-background px-3 py-1.5 text-xs font-medium outline-none sm:flex-none sm:text-sm"
+              >
+                <option value="all">All Couriers</option>
+                {allCourierNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 4 KPI Cards (clean, no bottom helper text) */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+                Total Products Dispatched
+              </p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {courierData.totalDispatchedUnits.toLocaleString("en-IN")} pcs
               </p>
             </div>
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Total Paid Salaries</p>
-              <p className="mt-2 text-2xl font-semibold text-success">
-                {formatBDT(expenseSalaryData.totalPaidSalary)}
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+                Total Dispatches
+              </p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {courierData.totalDispatches}
               </p>
             </div>
-            <div className="card-surface p-5">
-              <p className="text-xs text-muted-foreground">Pending Salaries</p>
-              <p className="mt-2 text-2xl font-semibold text-peach">
-                {formatBDT(expenseSalaryData.totalPendingSalary)}
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+                Active Couriers
+              </p>
+              <p className="mt-1.5 truncate text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
+                {courierData.activeCouriers}
+              </p>
+            </div>
+            <div className="card-surface min-w-0 p-3.5 sm:p-5">
+              <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Top Courier</p>
+              <p className="mt-1.5 truncate text-base font-semibold tabular-nums sm:mt-2 sm:text-xl">
+                {courierData.topCourier
+                  ? `${courierData.topCourier.courier} (${courierData.topCourier.totalUnits} pcs)`
+                  : "—"}
               </p>
             </div>
           </div>
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            {/* Expense Breakdown by 7 Categories */}
-            <section className="card-surface p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Expenses by Category (7 Categories)</h3>
+          {/* Animated BarChart: Products Dispatched (pcs) by Courier */}
+          <section className="card-surface p-4 sm:p-6">
+            <h3 className="text-base font-semibold">Products Dispatched (pcs) by Courier</h3>
+            {courierData.byCourier.length === 0 ? (
+              <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                No courier dispatches match the selected filter.
+              </p>
+            ) : (
               <div className="mt-4 h-56 w-full sm:h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={expenseSalaryData.expByCategory} layout="vertical">
+                  <BarChart data={courierData.byCourier} layout="vertical" margin={{ left: 8, right: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis
-                      type="number"
-                      tick={{ fontSize: 11 }}
-                      tickFormatter={(v) => formatCompactBDT(Number(v))}
-                    />
-                    <YAxis type="category" dataKey="label" width={125} tick={{ fontSize: 11 }} />
-                    <Tooltip formatter={(value: number) => formatBDT(value)} />
+                    <XAxis type="number" tick={{ fontSize: 11 }} />
+                    <YAxis type="category" dataKey="courier" width={125} tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(value: number) => `${value} pcs`} />
                     <Bar
-                      dataKey="total"
-                      name="Amount"
-                      fill="oklch(0.6 0.12 45)"
-                      radius={[0, 6, 6, 0]}
+                      dataKey="totalUnits"
+                      name="Dispatched (pcs)"
+                      fill="oklch(0.2 0.008 110)"
+                      radius={[0, 8, 8, 0]}
                       isAnimationActive
                       animationDuration={850}
                       animationEasing="ease-out"
@@ -1282,105 +1731,62 @@ export function ReportsPage() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="mt-4 divide-y border-t pt-2 text-sm">
-                {expenseSalaryData.expByCategory.map((c) => (
-                  <div key={c.key} className="flex items-center justify-between py-2">
-                    <span>{c.label}</span>
-                    <span className="text-xs text-muted-foreground">{c.count} entries</span>
-                    <span className="font-semibold">{formatBDT(c.total)}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
+            )}
+          </section>
 
-            {/* Monthly Salary Disbursement */}
-            <section className="card-surface overflow-hidden p-5 sm:p-6">
-              <h3 className="text-base font-semibold">Monthly Salary Disbursement</h3>
+          {/* Date-by-Date Courier Dispatch Table */}
+          <section className="card-surface overflow-hidden p-4 sm:p-6">
+            <h3 className="text-base font-semibold">Date-by-Date Courier Dispatch Log</h3>
+            {courierData.byDateAndCourier.length === 0 ? (
+              <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                No courier dispatches recorded for this date range.
+              </p>
+            ) : (
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
+                <table className="w-full min-w-[600px] text-left text-xs sm:text-sm">
+                  <thead className="border-b text-[11px] uppercase text-muted-foreground">
                     <tr>
-                      <th className="py-2 pr-3">Staff</th>
-                      <th className="py-2 px-2">Month</th>
-                      <th className="py-2 px-2 text-right">Net Salary</th>
-                      <th className="py-2 pl-2 text-right">Status</th>
+                      <th className="py-2.5 pr-3">Date</th>
+                      <th className="py-2.5 px-3">Courier</th>
+                      <th className="py-2.5 px-3 text-right">Dispatches</th>
+                      <th className="py-2.5 px-3">Products / SKUs</th>
+                      <th className="py-2.5 pl-3 text-right">Total Qty Going (pcs)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {expenseSalaryData.salaryRows.map((s) => (
-                      <tr key={s.id}>
-                        <td className="py-2.5 pr-3">
-                          <p className="font-medium">{s.staffName}</p>
-                          <p className="text-xs text-muted-foreground">{s.position}</p>
+                    {courierData.byDateAndCourier.map((row) => (
+                      <tr key={`${row.date}-${row.courier}`}>
+                        <td className="whitespace-nowrap py-2.5 pr-3 font-medium">
+                          {formatDate(row.date)}
                         </td>
-                        <td className="py-2.5 px-2">{formatDate(s.month)}</td>
-                        <td className="py-2.5 px-2 text-right font-semibold">
-                          {formatBDT(s.netSalary)}
+                        <td className="whitespace-nowrap py-2.5 px-3 font-medium">{row.courier}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-muted-foreground">
+                          {row.dispatchCount}
                         </td>
-                        <td className="py-2.5 pl-2 text-right">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                              s.status === "paid"
-                                ? "bg-lime-soft text-foreground"
-                                : "bg-peach-soft text-peach"
-                            }`}
-                          >
-                            {s.status === "paid" ? "Paid" : "Pending"}
-                          </span>
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-wrap gap-1">
+                            {row.products.map((skuQty) => (
+                              <span
+                                key={skuQty}
+                                className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium"
+                              >
+                                {skuQty}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pl-3 text-right font-semibold tabular-nums">
+                          {row.totalUnits.toLocaleString("en-IN")} pcs
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </section>
-          </div>
+            )}
+          </section>
         </TabsContent>
       </Tabs>
-    </div>
-  );
-}
-
-function PnlRow({
-  label,
-  amount,
-  sub,
-  bold,
-  muted,
-  highlight,
-  positive,
-}: {
-  label: string;
-  amount: number;
-  sub?: string | undefined;
-  bold?: boolean;
-  muted?: boolean;
-  highlight?: boolean;
-  positive?: boolean;
-}) {
-  return (
-    <div
-      className={`flex items-center justify-between py-2.5 ${
-        highlight ? "bg-muted/40 px-3 rounded-xl my-1" : ""
-      }`}
-    >
-      <div>
-        <span className={`${bold ? "font-semibold" : ""} ${muted ? "text-muted-foreground" : ""}`}>
-          {label}
-        </span>
-        {sub && <span className="ml-2 text-xs text-muted-foreground">({sub})</span>}
-      </div>
-      <span
-        className={`${bold ? "font-semibold" : ""} ${
-          positive && amount > 0
-            ? "text-success"
-            : muted && amount < 0
-              ? "text-muted-foreground"
-              : ""
-        }`}
-      >
-        {formatBDT(amount)}
-      </span>
     </div>
   );
 }

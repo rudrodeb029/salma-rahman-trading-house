@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { ArrowDown, ArrowUp, TrendingDown, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
-import { calcBestSellingProducts, calcFinancialSummary } from "@/lib/calculations";
-import { exportToPDF, formatBDT, formatCompactBDT, formatDate, todayISO } from "@/lib/format";
-import { canAccessPage, canViewProfit } from "@/lib/rbac";
+import { calcBestMovingProducts, calcStockPeriodSummary } from "@/lib/calculations";
+import { exportToPDF, formatDate, todayISO } from "@/lib/format";
+import { canAccessPage } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
-import type { DateFilter, PageId, PaymentAccount } from "@/types/erp";
+import type { DateFilter, PageId, ProductCategory } from "@/types/erp";
 
 const AVATAR_TONES = [
   "bg-lime-soft",
@@ -18,13 +18,28 @@ const AVATAR_TONES = [
   "bg-peach-soft",
 ];
 
-const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
-function getPeriodRange(period: "Today" | "Month" | "Year", refDate: string): {
+function getPeriodRange(
+  period: "Today" | "Month" | "Year",
+  refDate: string,
+): {
   current: DateFilter;
   previous: DateFilter;
   subtitle: string;
-  barSubtitle: string;
 } {
   const [yStr, mStr, dStr] = refDate.split("-");
   const year = Number(yStr) || 2026;
@@ -37,8 +52,7 @@ function getPeriodRange(period: "Today" | "Month" | "Year", refDate: string): {
     return {
       current: { from: refDate, to: refDate },
       previous: { from: prevIso, to: prevIso },
-      subtitle: `Today · ${formatDate(refDate)} · compared with yesterday · all amounts in BDT`,
-      barSubtitle: "Pieces sold today",
+      subtitle: `Today · ${formatDate(refDate)} · compared with yesterday · all quantities in pcs`,
     };
   }
 
@@ -52,16 +66,14 @@ function getPeriodRange(period: "Today" | "Month" | "Year", refDate: string): {
     return {
       current: { from: `${year}-${mm}-01`, to: `${year}-${mm}-31` },
       previous: { from: `${py}-${pm}-01`, to: `${py}-${pm}-31` },
-      subtitle: `${monthName} ${year} · compared with ${prevMonthName} ${py} · all amounts in BDT`,
-      barSubtitle: "Pieces sold, month to date",
+      subtitle: `${monthName} ${year} · compared with ${prevMonthName} ${py} · all quantities in pcs`,
     };
   }
 
   return {
     current: { from: `${year}-01-01`, to: `${year}-12-31` },
     previous: { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` },
-    subtitle: `Year ${year} · year-to-date overview · all amounts in BDT`,
-    barSubtitle: `Pieces sold in ${year}`,
+    subtitle: `Year ${year} · year-to-date stock overview · all quantities in pcs`,
   };
 }
 
@@ -94,93 +106,60 @@ export function DashboardPage({
   period: "Today" | "Month" | "Year";
   onNavigate: (page: PageId) => void;
 }) {
-  const { state, cashLedger, stockByProductId, partyAccountsById } = useErp();
+  const { state, stockTotals, stockByProductId } = useErp();
   const role = state.currentRole;
-  const showProfit = canViewProfit(role);
 
   const refDate = useMemo(() => todayISO(), []);
-
   const periodInfo = useMemo(() => getPeriodRange(period, refDate), [period, refDate]);
 
-  const summary = useMemo(
-    () => calcFinancialSummary(state, periodInfo.current),
+  const periodSummary = useMemo(
+    () => calcStockPeriodSummary(state, periodInfo.current),
     [state, periodInfo.current],
   );
   const prevSummary = useMemo(
-    () => calcFinancialSummary(state, periodInfo.previous),
+    () => calcStockPeriodSummary(state, periodInfo.previous),
     [state, periodInfo.previous],
   );
 
-  const customerDueStats = useMemo(() => {
-    let totalDue = 0;
-    let count = 0;
-    for (const p of state.parties) {
-      if (p.type !== "customer") continue;
-      const due = partyAccountsById[p.id]?.currentDue ?? 0;
-      if (due > 0) {
-        totalDue += due;
-        count += 1;
-      }
-    }
-    return { totalDue, count };
-  }, [state.parties, partyAccountsById]);
-
-  const stockTotals = useMemo(() => {
-    let opening = 0;
-    let purchased = 0;
-    let sold = 0;
-    let returned = 0;
-    let current = 0;
-    let lowStockCount = 0;
-
-    for (const st of Object.values(stockByProductId)) {
-      opening += st.opening;
-      purchased += st.purchased;
-      sold += st.sold;
-      returned += st.salesReturned + st.purchaseReturned;
-      current += Math.max(0, st.currentStock);
-      if (st.isLowStock) lowStockCount += 1;
-    }
-
-    return { opening, purchased, sold, returned, current, lowStockCount };
-  }, [stockByProductId]);
-
-  const bestSelling = useMemo(() => {
-    const list = calcBestSellingProducts(state, periodInfo.current);
-    // Group by product name or take top 8 SKUs
-    return list.slice(0, 8);
+  const topMoving = useMemo(() => {
+    return calcBestMovingProducts(state, periodInfo.current).slice(0, 8);
   }, [state, periodInfo.current]);
 
-  const totalBestSellingPcs = useMemo(
-    () => bestSelling.reduce((s, item) => s + item.netUnitsSold, 0),
-    [bestSelling],
+  const totalTopMovingPcs = useMemo(
+    () => topMoving.reduce((sum, item) => sum + item.netUnitsOut, 0),
+    [topMoving],
   );
-  const maxBestSelling = useMemo(
-    () => Math.max(1, ...bestSelling.map((b) => b.netUnitsSold)),
-    [bestSelling],
+  const maxTopMoving = useMemo(
+    () => Math.max(1, ...topMoving.map((b) => b.netUnitsOut)),
+    [topMoving],
   );
 
-  // Cash & Bank Donut accounts
-  const donutAccounts = useMemo(() => {
-    const map: Array<{ key: PaymentAccount; name: string; color: string; stroke: string }> = [
-      { key: "cash", name: "Cash", color: "bg-primary", stroke: "var(--primary)" },
-      { key: "bank", name: "Bank", color: "bg-lime", stroke: "var(--lime)" },
-      { key: "bKash", name: "bKash", color: "bg-sage", stroke: "var(--sage)" },
-      { key: "Nagad", name: "Nagad", color: "bg-stone", stroke: "var(--stone)" },
+  // Stock Mix by Category Donut (T-Shirt, Shirt, Pant)
+  const categoryMix = useMemo(() => {
+    const defs: Array<{ key: ProductCategory; name: string; color: string; stroke: string }> = [
+      { key: "T-Shirt", name: "T-Shirt", color: "bg-primary", stroke: "var(--primary)" },
+      { key: "Pant", name: "Pant", color: "bg-lime", stroke: "var(--lime)" },
+      { key: "Shirt", name: "Shirt", color: "bg-sage", stroke: "var(--sage)" },
     ];
-    const positiveSum = map.reduce(
-      (s, a) => s + Math.max(0, cashLedger.balancesByAccount[a.key] ?? 0),
-      0,
-    );
-    return map.map((a) => {
-      const amount = cashLedger.balancesByAccount[a.key] ?? 0;
-      const pct = positiveSum > 0 ? Math.round((Math.max(0, amount) / positiveSum) * 100) : 0;
-      return { ...a, amount, pct };
-    });
-  }, [cashLedger.balancesByAccount]);
+    const pcsByCat: Record<ProductCategory, number> = {
+      "T-Shirt": 0,
+      Pant: 0,
+      Shirt: 0,
+    };
+    for (const p of state.products) {
+      const qty = Math.max(0, stockByProductId[p.id]?.currentStock ?? 0);
+      pcsByCat[p.category] += qty;
+    }
+    const total = Math.max(1, pcsByCat["T-Shirt"] + pcsByCat.Pant + pcsByCat.Shirt);
+    return defs.map((d) => ({
+      ...d,
+      pcs: pcsByCat[d.key],
+      pct: Math.round((pcsByCat[d.key] / total) * 100),
+    }));
+  }, [state.products, stockByProductId]);
 
-  // Weekly sales trend (last 6 weeks up to refDate)
-  const weeklySales = useMemo(() => {
+  // Weekly Stock Out trend (last 6 weeks up to refDate, pure pcs)
+  const weeklyStockOut = useMemo(() => {
     const [yStr, mStr, dStr] = refDate.split("-");
     const end = new Date(Number(yStr) || 2026, (Number(mStr) || 11) - 1, Number(dStr) || 25);
     const buckets: Array<{ label: string; from: string; to: string; value: number }> = [];
@@ -203,38 +182,44 @@ export function DashboardPage({
     for (const sale of state.sales) {
       for (const b of buckets) {
         if (sale.date >= b.from && sale.date <= b.to) {
-          b.value += sale.total;
+          b.value += sale.quantity;
           break;
         }
       }
     }
 
     const total = buckets.reduce((s, b) => s + b.value, 0);
-    const valuesK = buckets.map((b) => Math.round(b.value / 1000));
-    const maxK = Math.max(20, Math.ceil(Math.max(...valuesK, 1) / 25) * 25);
-    const minVal = Math.min(...buckets.map((b) => b.value));
-    const maxVal = Math.max(...buckets.map((b) => b.value));
-    const avgVal = total / buckets.length;
+    const values = buckets.map((b) => b.value);
+    const maxVal = Math.max(20, Math.ceil(Math.max(...values, 1) / 25) * 25);
+    const minVal = Math.min(...values);
+    const peakVal = Math.max(...values);
+    const avgVal = Math.round(total / buckets.length);
     const minIdx = buckets.findIndex((b) => b.value === minVal);
-    const maxIdx = buckets.findIndex((b) => b.value === maxVal);
+    const peakIdx = buckets.findIndex((b) => b.value === peakVal);
     const lastTwo = buckets.slice(-2);
     const delta = formatDeltaPct(lastTwo[1]?.value ?? 0, lastTwo[0]?.value ?? 0);
 
     return {
       total,
-      valuesK,
+      values,
       labels: buckets.map((b) => b.label),
-      maxK,
-      ticks: [0, Math.round(maxK * 0.25), Math.round(maxK * 0.5), Math.round(maxK * 0.75), maxK],
+      maxVal,
+      ticks: [
+        0,
+        Math.round(maxVal * 0.25),
+        Math.round(maxVal * 0.5),
+        Math.round(maxVal * 0.75),
+        maxVal,
+      ],
       lowest: { val: minVal, label: buckets[minIdx]?.label ?? "W1" },
       average: avgVal,
-      highest: { val: maxVal, label: buckets[maxIdx]?.label ?? "W6" },
+      highest: { val: peakVal, label: buckets[peakIdx]?.label ?? "W6" },
       delta,
     };
   }, [state.sales, refDate]);
 
-  // Monthly expenses trend (last 6 months ending at refDate's month)
-  const monthlyExpenses = useMemo(() => {
+  // Monthly Stock In trend (last 6 months ending at refDate's month, pure pcs)
+  const monthlyStockIn = useMemo(() => {
     const [yStr, mStr] = refDate.split("-");
     const baseYear = Number(yStr) || 2026;
     const baseMonth = (Number(mStr) || 11) - 1;
@@ -246,158 +231,110 @@ export function DashboardPage({
       months.push({ key, label: SHORT_MONTHS[dt.getMonth()] ?? key, value: 0 });
     }
 
-    for (const exp of state.expenses) {
-      const ym = exp.date.slice(0, 7);
+    for (const pur of state.purchases) {
+      const ym = pur.date.slice(0, 7);
       const bucket = months.find((m) => m.key === ym);
-      if (bucket) bucket.value += exp.amount;
+      if (bucket) bucket.value += pur.quantity;
     }
 
-    const valuesK = months.map((m) => Math.round(m.value / 1000));
-    const maxK = Math.max(30, Math.ceil(Math.max(...valuesK, 1) / 30) * 30);
+    const total = months.reduce((s, m) => s + m.value, 0);
+    const values = months.map((m) => m.value);
+    const maxVal = Math.max(30, Math.ceil(Math.max(...values, 1) / 30) * 30);
     const latest = months[months.length - 1]?.value ?? 0;
     const prev = months[months.length - 2]?.value ?? 0;
     const delta = formatDeltaPct(latest, prev);
 
-    // Paid salaries in latest month
-    const latestMonthKey = months[months.length - 1]?.key ?? "";
-    const paidSalariesLatest = state.salaries
-      .filter((s) => s.status === "paid" && (s.month === latestMonthKey || (s.paymentDate ?? "").startsWith(latestMonthKey)))
-      .reduce((sum, s) => sum + s.netSalary, 0);
-    const totalPaidSalaries = state.salaries
-      .filter((s) => s.status === "paid")
-      .reduce((sum, s) => sum + s.netSalary, 0);
-
     return {
+      total,
       latest,
-      valuesK,
+      values,
       labels: months.map((m) => m.label),
-      maxK,
-      ticks: [0, Math.round(maxK / 3), Math.round((maxK * 2) / 3), maxK],
+      maxVal,
+      ticks: [0, Math.round(maxVal / 3), Math.round((maxVal * 2) / 3), maxVal],
       delta,
-      salariesNoteAmount: paidSalariesLatest > 0 ? paidSalariesLatest : totalPaidSalaries,
     };
-  }, [state.expenses, state.salaries, refDate]);
+  }, [state.purchases, refDate]);
 
   const stockBars = [
-    { label: "Opening stock", v: stockTotals.opening },
-    { label: "Purchased", v: stockTotals.purchased },
-    { label: "Sold", v: stockTotals.sold },
-    { label: "Returned", v: stockTotals.returned },
-    { label: "Low-stock items", v: stockTotals.lowStockCount, lime: true },
+    { label: "Opening", v: stockTotals.opening },
+    { label: "Stock In", v: stockTotals.stockIn },
+    { label: "Stock Out", v: stockTotals.stockOut },
+    { label: "Returned", v: stockTotals.customerReturns },
+    { label: "Damaged", v: stockTotals.damaged },
+    { label: "Low-stock SKUs", v: stockTotals.lowStockCount, lime: true },
   ];
-  const stockBarMax = Math.max(1, stockTotals.opening, stockTotals.purchased, stockTotals.sold);
+  const stockBarMax = Math.max(
+    1,
+    stockTotals.opening,
+    stockTotals.stockIn,
+    stockTotals.stockOut,
+  );
 
   const kpiCards = useMemo(() => {
-    const netSalesDelta = formatDeltaPct(summary.netSales, prevSummary.netSales);
+    const inDelta = formatDeltaPct(periodSummary.stockIn, prevSummary.stockIn);
+    const outDelta = formatDeltaPct(periodSummary.stockOut, prevSummary.stockOut);
 
-    if (showProfit) {
-      const gpDelta = formatDeltaPct(summary.grossProfit, prevSummary.grossProfit);
-      const npDelta = formatDeltaPct(summary.netProfit, prevSummary.netProfit);
-      return [
-        {
-          label: "Net sales",
-          value: formatBDT(summary.netSales),
-          delta: netSalesDelta.text,
-          positive: netSalesDelta.positive,
-        },
-        {
-          label: "Gross profit",
-          value: formatBDT(summary.grossProfit),
-          delta: gpDelta.text,
-          positive: gpDelta.positive,
-        },
-        {
-          label: "Net profit",
-          value: formatBDT(summary.netProfit),
-          delta: npDelta.text,
-          positive: npDelta.positive,
-        },
-        {
-          label: "Customer due",
-          value: formatBDT(customerDueStats.totalDue),
-          delta: `${customerDueStats.count} parties`,
-          positive: customerDueStats.totalDue === 0,
-        },
-      ];
-    }
-
-    // Manager / Salesperson — strictly NO Gross Profit or Net Profit
     return [
       {
-        label: "Net sales",
-        value: formatBDT(summary.netSales),
-        delta: netSalesDelta.text,
-        positive: netSalesDelta.positive,
+        label: "Current Stock",
+        value: `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`,
+        delta: `${stockTotals.totalSkus} SKUs`,
+        positive: stockTotals.lowStockCount === 0,
       },
       {
-        label: "Total Stock",
-        value: `${stockTotals.current.toLocaleString("en-IN")} pcs`,
-        delta: `${state.products.length} SKUs`,
+        label: "Stock In",
+        value: `+${periodSummary.stockIn.toLocaleString("en-IN")} pcs`,
+        delta: inDelta.text,
+        positive: inDelta.positive,
+      },
+      {
+        label: "Stock Out",
+        value: `−${periodSummary.stockOut.toLocaleString("en-IN")} pcs`,
+        delta: outDelta.text,
+        positive: outDelta.positive,
+      },
+      {
+        label: "Returns",
+        value: `+${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`,
+        delta: "Added to stock",
         positive: true,
       },
       {
-        label: "Customer due",
-        value: formatBDT(customerDueStats.totalDue),
-        delta: `${customerDueStats.count} parties`,
-        positive: customerDueStats.totalDue === 0,
-      },
-      {
-        label: "Low-stock SKUs",
-        value: `${stockTotals.lowStockCount} items`,
-        delta: stockTotals.lowStockCount > 0 ? "Needs reorder" : "Healthy",
-        positive: stockTotals.lowStockCount === 0,
+        label: "Damaged",
+        value: `−${periodSummary.damaged.toLocaleString("en-IN")} pcs`,
+        delta: "Minus from stock",
+        positive: periodSummary.damaged === 0,
       },
     ];
-  }, [summary, prevSummary, showProfit, customerDueStats, stockTotals, state.products.length]);
+  }, [stockTotals, periodSummary, prevSummary]);
 
   const handleExportReport = () => {
     const rows: (string | number)[][] = [
       ["Period", period],
       ["Date Range", `${periodInfo.current.from ?? ""} to ${periodInfo.current.to ?? ""}`],
-      ["Gross Sales (BDT)", Math.round(summary.grossSales)],
-      ["Discounts (BDT)", Math.round(summary.totalDiscounts)],
-      ["Sales Returns (BDT)", Math.round(summary.salesReturns)],
-      ["Net Sales (BDT)", Math.round(summary.netSales)],
+      ["Total SKUs", stockTotals.totalSkus],
+      ["Current Stock in Hand", `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`],
+      ["Period Stock In", `${periodSummary.stockIn.toLocaleString("en-IN")} pcs`],
+      ["Period Stock Out", `${periodSummary.stockOut.toLocaleString("en-IN")} pcs`],
+      ["Period Customer Returns", `${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`],
+      ["Period Supplier Returns", `${periodSummary.supplierReturns.toLocaleString("en-IN")} pcs`],
+      ["Period Damaged / Lost", `${periodSummary.damaged.toLocaleString("en-IN")} pcs`],
+      ["Period Net Movement", `${periodSummary.netMovement >= 0 ? "+" : ""}${periodSummary.netMovement.toLocaleString("en-IN")} pcs`],
+      ["Low-Stock SKUs", stockTotals.lowStockCount],
+      ["Out-of-Stock SKUs", stockTotals.outOfStockCount],
     ];
 
-    if (showProfit) {
-      rows.push(
-        ["COGS (BDT)", Math.round(summary.cogs)],
-        ["Gross Profit (BDT)", Math.round(summary.grossProfit)],
-        ["Other Income (BDT)", Math.round(summary.otherIncome)],
-        ["Operating Expenses (BDT)", Math.round(summary.totalExpenses)],
-        ["Staff Salaries Paid (BDT)", Math.round(summary.totalSalaries)],
-        ["Damage Loss (BDT)", Math.round(summary.totalDamageLoss)],
-        ["Loan Interest (BDT)", Math.round(summary.totalLoanInterest)],
-        ["Net Profit (BDT)", Math.round(summary.netProfit)],
-      );
-    }
-
-    rows.push(
-      ["Customer Due (BDT)", Math.round(customerDueStats.totalDue)],
-      ["Total Stock (pcs)", stockTotals.current],
-      ["Low-Stock SKUs", stockTotals.lowStockCount],
-      ["Total Cash & Bank Balance (BDT)", Math.round(cashLedger.totalBalance)],
-    );
-
     exportToPDF({
-      filename: `dashboard-summary-${period.toLowerCase()}-${refDate}`,
-      title: `Business Overview — ${period} Summary`,
+      filename: `stock-overview-${period.toLowerCase()}-${refDate}`,
+      title: `Stock Overview — ${period} Summary`,
       subtitle: periodInfo.subtitle,
-      headers: ["Metric", "Value"],
-      rows: rows.map(([metric, val]) => {
-        const label = String(metric ?? "");
-        const value = val ?? "";
-        return [
-          label,
-          typeof value === "number" && label.includes("(BDT)") ? formatBDT(value) : value,
-        ];
-      }),
+      headers: ["Inventory Metric", "Quantity"],
+      rows,
       company: state.company,
       summary: kpiCards.map((k) => ({ label: k.label, value: k.value })),
       orientation: "portrait",
     });
-    toast.success(`Opened ${period} Business Overview PDF`);
+    toast.success(`Opened ${period} Stock Overview PDF`);
   };
 
   return (
@@ -405,7 +342,7 @@ export function DashboardPage({
       <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl lg:text-3xl">
-            Business Overview
+            Stock Overview
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{periodInfo.subtitle}</p>
         </div>
@@ -428,7 +365,7 @@ export function DashboardPage({
       </div>
 
       {/* KPI strip */}
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:mt-6 sm:gap-4 xl:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:mt-6 sm:grid-cols-3 sm:gap-4 xl:grid-cols-5">
         {kpiCards.map((k) => (
           <div key={k.label} className="card-surface min-w-0 p-3.5 sm:p-5">
             <p className="truncate text-[11px] text-muted-foreground sm:text-sm">{k.label}</p>
@@ -453,44 +390,42 @@ export function DashboardPage({
         ))}
       </div>
 
-      {/* Row 2: Best-selling products & Cash/Bank mix */}
+      {/* Row 2: Top Moving Products & Stock Mix by Category */}
       <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 xl:grid-cols-[1.7fr_1fr]">
         {/* Bar chart */}
         <section className="card-surface min-w-0 p-4 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight sm:text-lg">
-                Best-selling products
-              </h2>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold tracking-tight sm:text-lg">
+              Top Moving Products
+            </h2>
             <span className="rounded-full bg-lime-soft px-2.5 py-1 text-xs font-medium tabular-nums sm:px-3 sm:text-sm">
-              Total {totalBestSellingPcs.toLocaleString("en-IN")} pcs
+              Total {totalTopMovingPcs.toLocaleString("en-IN")} pcs
             </span>
           </div>
 
-          {bestSelling.length === 0 ? (
+          {topMoving.length === 0 ? (
             <div className="mt-5 flex h-48 flex-col items-center justify-center rounded-2xl bg-muted/60 p-6 text-center sm:mt-6 sm:h-56">
-              <p className="text-sm font-medium">No sales recorded for this period</p>
+              <p className="text-sm font-medium">No stock dispatched for this period</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Switch to Month or Year, or create a new sale to see live rankings.
+                Switch to Month or Year, or record a Stock Out to see live product movement.
               </p>
             </div>
           ) : (
             <>
               <div
                 className="mt-5 grid h-44 items-end gap-1 sm:mt-6 sm:h-64 sm:gap-4"
-                style={{ gridTemplateColumns: `repeat(${bestSelling.length}, minmax(0, 1fr))` }}
+                style={{ gridTemplateColumns: `repeat(${topMoving.length}, minmax(0, 1fr))` }}
               >
-                {bestSelling.map((p, i) => {
-                  const pct = Math.max(12, Math.round((p.netUnitsSold / maxBestSelling) * 85));
+                {topMoving.map((p, i) => {
+                  const pct = Math.max(12, Math.round((p.netUnitsOut / maxTopMoving) * 85));
                   return (
                     <div
                       key={p.productId}
                       className="flex h-full flex-col items-center justify-end"
-                      title={`${p.name} (${p.size}, ${p.color}) — ${p.netUnitsSold} pcs · ${formatBDT(p.netRevenue)}`}
+                      title={`${p.name} (${p.size}, ${p.color}) — ${p.netUnitsOut} pcs net out`}
                     >
                       <span className="mb-1 text-[10px] tabular-nums text-muted-foreground sm:mb-1.5 sm:text-[11px]">
-                        {p.netUnitsSold}
+                        {p.netUnitsOut}
                       </span>
                       <div
                         key={`${period}-${p.productId}-bar`}
@@ -508,9 +443,9 @@ export function DashboardPage({
               </div>
               <div
                 className="mt-2.5 grid gap-1 sm:mt-4 sm:gap-4"
-                style={{ gridTemplateColumns: `repeat(${bestSelling.length}, minmax(0, 1fr))` }}
+                style={{ gridTemplateColumns: `repeat(${topMoving.length}, minmax(0, 1fr))` }}
               >
-                {bestSelling.map((p, i) => (
+                {topMoving.map((p, i) => (
                   <div key={p.productId} className="flex min-w-0 flex-col items-center gap-1">
                     <span
                       title={`${p.name} (${p.size}, ${p.color})`}
@@ -527,75 +462,62 @@ export function DashboardPage({
           )}
         </section>
 
-        {/* Donut */}
+        {/* Stock Mix by Category Donut */}
         <section className="card-surface flex min-w-0 flex-col p-4 sm:p-6">
-          <h2 className="text-base font-semibold tracking-tight sm:text-lg">Cash & bank mix</h2>
+          <h2 className="text-base font-semibold tracking-tight sm:text-lg">
+            Stock Mix by Category
+          </h2>
           <div className="mt-5 flex flex-1 flex-col items-center gap-5 sm:mt-6 sm:flex-row sm:flex-wrap sm:gap-6">
-            <CashDonut accounts={donutAccounts} totalBalance={cashLedger.totalBalance} />
+            <CategoryDonut categories={categoryMix} totalStock={stockTotals.currentStock} />
             <ul className="w-full flex-1 space-y-3 sm:space-y-4">
-              {donutAccounts.map((a) => (
-                <li key={a.name} className="flex items-center gap-2.5 text-xs sm:gap-3 sm:text-sm">
-                  <span className={`size-2 shrink-0 rounded-full ${a.color}`} />
+              {categoryMix.map((c) => (
+                <li key={c.name} className="flex items-center gap-2.5 text-xs sm:gap-3 sm:text-sm">
+                  <span className={`size-2 shrink-0 rounded-full ${c.color}`} />
                   <div className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{a.name}</span>
+                    <span className="block truncate font-medium">{c.name}</span>
                     <span className="block text-[11px] tabular-nums text-muted-foreground">
-                      {formatBDT(a.amount)}
+                      {c.pcs.toLocaleString("en-IN")} pcs
                     </span>
                   </div>
-                  <span className="font-semibold tabular-nums">{a.pct}%</span>
+                  <span className="font-semibold tabular-nums">{c.pct}%</span>
                 </li>
               ))}
             </ul>
           </div>
           <div className="mt-5 border-t pt-4 sm:mt-6 sm:pt-5">
-            {canAccessPage(role, "cash-bank") ? (
-              <button
-                onClick={() => onNavigate("cash-bank")}
-                className="rounded-xl border px-4 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:px-5 sm:text-sm"
-              >
-                View cash closing
-              </button>
-            ) : canAccessPage(role, "reports") ? (
-              <button
-                onClick={() => onNavigate("reports")}
-                className="rounded-xl border px-4 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:px-5 sm:text-sm"
-              >
-                View daily closing report
-              </button>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Cash closing details are available to Manager & Owner roles.
-              </p>
-            )}
+            <button
+              onClick={() => onNavigate("stock")}
+              className="rounded-xl border px-4 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:px-5 sm:text-sm"
+            >
+              View Stock Ledger
+            </button>
           </div>
         </section>
       </div>
 
-      {/* Row 3: Stock movement, Daily/Weekly sales, Monthly expenses */}
+      {/* Row 3: Stock movement, Weekly Stock Out, Monthly Stock In */}
       <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 lg:grid-cols-3">
         {/* Stock bars */}
         <section className="card-surface p-4 sm:p-6">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight sm:text-lg">Stock movement</h2>
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold tracking-tight sm:text-lg">Stock movement</h2>
             <button
               onClick={() => onNavigate("stock")}
               className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums transition hover:bg-accent sm:px-3 sm:text-xs"
             >
-              {stockTotals.current.toLocaleString("en-IN")} in hand
+              {stockTotals.currentStock.toLocaleString("en-IN")} in hand
             </button>
           </div>
-          <div className="mt-4 space-y-3.5 sm:mt-5 sm:space-y-4">
+          <div className="mt-4 space-y-3 sm:mt-5 sm:space-y-3.5">
             {stockBars.map((s, idx) => (
               <div key={s.label}>
-                <div className="mb-1.5 flex justify-between text-xs sm:text-sm">
+                <div className="mb-1 flex justify-between text-xs sm:text-sm">
                   <span>{s.label}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">
                     {s.v.toLocaleString("en-IN")}
                   </span>
                 </div>
-                <div className="h-6 overflow-hidden rounded-lg bg-muted sm:h-7">
+                <div className="h-6 overflow-hidden rounded-lg bg-muted sm:h-6">
                   <div
                     className={`animate-bar-x h-full rounded-lg transition-all duration-700 ${
                       s.lime ? "bar-lime" : "bar-dark"
@@ -612,26 +534,25 @@ export function DashboardPage({
         </section>
 
         <LineCard
-          title="Weekly sales"
-          sub="Last 6 weeks, ৳ thousand"
-          big={formatCompactBDT(weeklySales.total)}
-          delta={weeklySales.delta.text}
-          positive={weeklySales.delta.positive}
+          title="Weekly Stock Out (pcs)"
+          big={`${weeklyStockOut.total.toLocaleString("en-IN")} pcs`}
+          delta={weeklyStockOut.delta.text}
+          positive={weeklyStockOut.delta.positive}
           tone="lime"
-          data={weeklySales.valuesK}
-          labels={weeklySales.labels}
-          max={weeklySales.maxK}
-          ticks={weeklySales.ticks}
+          data={weeklyStockOut.values}
+          labels={weeklyStockOut.labels}
+          max={weeklyStockOut.maxVal}
+          ticks={weeklyStockOut.ticks}
           footer={
             <div className="grid grid-cols-3 divide-x">
               {[
-                ["Lowest", formatCompactBDT(weeklySales.lowest.val), weeklySales.lowest.label],
-                ["Average", formatCompactBDT(weeklySales.average), "Per week"],
-                ["Highest", formatCompactBDT(weeklySales.highest.val), weeklySales.highest.label],
-              ].map(([a, b, c]) => (
-                <div key={a} className="min-w-0 px-1.5 first:pl-0 sm:px-3">
-                  <p className="truncate text-sm font-semibold tabular-nums sm:text-xl">{b}</p>
-                  <p className="truncate text-[11px] text-muted-foreground sm:text-xs">{c}</p>
+                [`${weeklyStockOut.lowest.val} pcs`, `Min · ${weeklyStockOut.lowest.label}`],
+                [`${weeklyStockOut.average} pcs`, "Avg / week"],
+                [`${weeklyStockOut.highest.val} pcs`, `Peak · ${weeklyStockOut.highest.label}`],
+              ].map(([val, meta]) => (
+                <div key={meta} className="min-w-0 px-1.5 first:pl-0 sm:px-3">
+                  <p className="truncate text-sm font-semibold tabular-nums sm:text-lg">{val}</p>
+                  <p className="truncate text-[11px] text-muted-foreground sm:text-xs">{meta}</p>
                 </div>
               ))}
             </div>
@@ -639,22 +560,34 @@ export function DashboardPage({
         />
 
         <LineCard
-          title="Monthly expenses"
-          sub="Rent, utilities, transport & more"
-          big={formatCompactBDT(monthlyExpenses.latest)}
-          delta={monthlyExpenses.delta.text}
-          positive={!monthlyExpenses.delta.positive}
+          title="Monthly Stock In (pcs)"
+          big={`${monthlyStockIn.latest.toLocaleString("en-IN")} pcs`}
+          delta={monthlyStockIn.delta.text}
+          positive={monthlyStockIn.delta.positive}
           tone="peach"
-          data={monthlyExpenses.valuesK}
-          labels={monthlyExpenses.labels}
-          max={monthlyExpenses.maxK}
-          ticks={monthlyExpenses.ticks}
+          data={monthlyStockIn.values}
+          labels={monthlyStockIn.labels}
+          max={monthlyStockIn.maxVal}
+          ticks={monthlyStockIn.ticks}
           footer={
-            <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              Paid salaries of {formatCompactBDT(monthlyExpenses.salariesNoteAmount)} are tracked
-              separately. Owner withdrawals and loan principal repayments are not counted as
-              expenses.
-            </p>
+            <div className="grid grid-cols-2 divide-x">
+              <div className="min-w-0 pr-3">
+                <p className="truncate text-sm font-semibold tabular-nums sm:text-lg">
+                  {monthlyStockIn.total.toLocaleString("en-IN")} pcs
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+                  6-month received
+                </p>
+              </div>
+              <div className="min-w-0 pl-3">
+                <p className="truncate text-sm font-semibold tabular-nums sm:text-lg">
+                  {stockTotals.lowStockCount} SKUs
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+                  Below reorder limit
+                </p>
+              </div>
+            </div>
           }
         />
       </div>
@@ -662,12 +595,12 @@ export function DashboardPage({
   );
 }
 
-function CashDonut({
-  accounts,
-  totalBalance,
+function CategoryDonut({
+  categories,
+  totalStock,
 }: {
-  accounts: Array<{ name: string; pct: number; stroke: string }>;
-  totalBalance: number;
+  categories: Array<{ name: string; pct: number; stroke: string }>;
+  totalStock: number;
 }) {
   const r = 70;
   const c = 2 * Math.PI * r;
@@ -676,17 +609,17 @@ function CashDonut({
   return (
     <div className="relative size-36 shrink-0 sm:size-44">
       <svg viewBox="0 0 180 180" className="animate-donut-reveal -rotate-90">
-        {accounts.map((a) => {
-          const len = (a.pct / 100) * c;
+        {categories.map((cat) => {
+          const len = (cat.pct / 100) * c;
           const dash = Math.max(0, len - 2);
           const el = (
             <circle
-              key={a.name}
+              key={cat.name}
               cx="90"
               cy="90"
               r={r}
               fill="none"
-              stroke={a.stroke}
+              stroke={cat.stroke}
               strokeWidth="26"
               strokeDasharray={`${dash} ${c}`}
               strokeDashoffset={-off}
@@ -700,10 +633,10 @@ function CashDonut({
       <div className="absolute inset-0 grid place-items-center text-center">
         <div>
           <p className="text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">
-            {formatCompactBDT(totalBalance)}
+            {totalStock.toLocaleString("en-IN")}
           </p>
           <p className="text-[9px] uppercase tracking-[0.18em] text-muted-foreground sm:text-[10px]">
-            Total balance
+            Total pcs
           </p>
         </div>
       </div>
@@ -713,7 +646,6 @@ function CashDonut({
 
 function LineCard({
   title,
-  sub,
   big,
   delta,
   positive,
@@ -725,7 +657,6 @@ function LineCard({
   footer,
 }: {
   title: string;
-  sub: string;
   big: string;
   delta: string;
   positive: boolean;
@@ -756,11 +687,11 @@ function LineCard({
   const area = `${d} L${pts[pts.length - 1]![0]},${H} L${pts[0]![0]},${H} Z`;
   const stroke = tone === "lime" ? "var(--sage)" : "var(--peach)";
   const fill = tone === "lime" ? "var(--lime)" : "var(--peach)";
-  const id = `g-${tone}-${title.replace(/\s+/g, "-").toLowerCase()}`;
+  const id = `g-${tone}-${title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase()}`;
 
   return (
     <section className="card-surface flex min-w-0 flex-col p-4 sm:p-6">
-      <div className="flex justify-between gap-2 sm:gap-3">
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold tracking-tight sm:text-lg">{title}</h2>
         </div>

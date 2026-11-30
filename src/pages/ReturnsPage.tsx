@@ -2,18 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Calendar,
   Download,
   Info,
   PackageCheck,
   Plus,
   RotateCcw,
   Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useErp } from '@/store/erp-store';
-import { exportToPDF, formatBDT, formatDate, todayISO } from '@/lib/format';
+import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
-import type { PaymentAccount, ReturnEntry } from '@/types/erp';
+import type { ReturnEntry } from '@/types/erp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -37,31 +40,19 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
 
-const ACCOUNTS: { value: PaymentAccount; label: string }[] = [
-  { value: 'cash', label: 'Cash' },
-  { value: 'bank', label: 'Bank' },
-  { value: 'bKash', label: 'bKash' },
-  { value: 'Nagad', label: 'Nagad' },
-];
-
-const ACCOUNT_BADGE: Record<PaymentAccount, string> = {
-  cash: 'bg-lime-soft text-foreground border-lime/40',
-  bank: 'bg-secondary text-foreground border-border',
-  bKash: 'bg-pink-50 text-pink-700 border-pink-200',
-  Nagad: 'bg-peach-soft text-peach border-peach/30',
-};
-
 export function ReturnsPage() {
-  const { state, addReturn } = useErp();
+  const { state, addReturn, deleteReturn } = useErp();
   const canEdit = canMutate(state.currentRole, 'returns');
 
   const [tab, setTab] = useState<'all' | 'sales_return' | 'purchase_return'>('all');
   const [search, setSearch] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
 
   // Dialog form state
@@ -70,20 +61,16 @@ export function ReturnsPage() {
   const [originalRef, setOriginalRef] = useState('');
   const [productId, setProductId] = useState('');
   const [quantity, setQuantity] = useState('1');
-  const [amount, setAmount] = useState('0');
-  const [account, setAccount] = useState<PaymentAccount>('cash');
   const [reason, setReason] = useState('');
 
   useEffect(() => {
     if (dialogOpen) {
-      const defaultProduct = state.products[0];
+      const firstSale = state.sales[0];
       setDate(todayISO());
       setType('sales_return');
-      setOriginalRef(state.sales[0]?.invoiceNo ?? '');
-      setProductId(defaultProduct?.id ?? '');
+      setOriginalRef(firstSale?.invoiceNo ?? '');
+      setProductId(firstSale?.productId ?? state.products[0]?.id ?? '');
       setQuantity('1');
-      setAmount(String(defaultProduct?.retailPrice ?? 0));
-      setAccount('cash');
       setReason('');
     }
   }, [dialogOpen, state.products, state.sales]);
@@ -94,11 +81,38 @@ export function ReturnsPage() {
     return map;
   }, [state.products]);
 
+  const dailyReturnTotals = useMemo(() => {
+    const byDate = new Map<
+      string,
+      { date: string; customerUnits: number; supplierUnits: number }
+    >();
+    for (const r of state.returns) {
+      const existing = byDate.get(r.date) ?? {
+        date: r.date,
+        customerUnits: 0,
+        supplierUnits: 0,
+      };
+      if (r.type === 'sales_return') {
+        existing.customerUnits += r.quantity;
+      } else {
+        existing.supplierUnits += r.quantity;
+      }
+      byDate.set(r.date, existing);
+    }
+    return Array.from(byDate.values())
+      .map((item) => ({
+        ...item,
+        netImpact: item.customerUnits - item.supplierUnits,
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [state.returns]);
+
   const filteredReturns = useMemo(() => {
     const q = search.trim().toLowerCase();
     return [...state.returns]
       .sort((a, b) => b.date.localeCompare(a.date))
       .filter((r) => {
+        if (dateFilter && r.date !== dateFilter) return false;
         if (tab !== 'all' && r.type !== tab) return false;
         if (!q) return true;
         const prod = productById[r.productId];
@@ -109,30 +123,33 @@ export function ReturnsPage() {
           (prod?.code.toLowerCase().includes(q) ?? false)
         );
       });
-  }, [state.returns, tab, search, productById]);
+  }, [state.returns, tab, search, dateFilter, productById]);
+
+  const filteredNetQty = useMemo(
+    () =>
+      filteredReturns.reduce(
+        (sum, r) => sum + (r.type === 'sales_return' ? r.quantity : -r.quantity),
+        0,
+      ),
+    [filteredReturns],
+  );
 
   const kpis = useMemo(() => {
-    let salesRetQty = 0;
-    let salesRetAmount = 0;
-    let purchaseRetQty = 0;
-    let purchaseRetAmount = 0;
+    let customerRetQty = 0;
+    let supplierRetQty = 0;
 
     for (const r of state.returns) {
       if (r.type === 'sales_return') {
-        salesRetQty += r.quantity;
-        salesRetAmount += r.amount;
+        customerRetQty += r.quantity;
       } else {
-        purchaseRetQty += r.quantity;
-        purchaseRetAmount += r.amount;
+        supplierRetQty += r.quantity;
       }
     }
 
     return {
-      salesRetQty,
-      salesRetAmount,
-      purchaseRetQty,
-      purchaseRetAmount,
-      netStockImpact: salesRetQty - purchaseRetQty,
+      customerRetQty,
+      supplierRetQty,
+      netStockImpact: customerRetQty - supplierRetQty,
     };
   }, [state.returns]);
 
@@ -140,20 +157,10 @@ export function ReturnsPage() {
     setOriginalRef(refValue);
     if (type === 'sales_return') {
       const sale = state.sales.find((s) => s.invoiceNo === refValue);
-      if (sale) {
-        setProductId(sale.productId);
-        const qNum = Math.max(1, Number(quantity) || 1);
-        setAmount(String(sale.rate * qNum));
-        setAccount(sale.account);
-      }
+      if (sale) setProductId(sale.productId);
     } else {
       const pur = state.purchases.find((p) => p.billNo === refValue);
-      if (pur) {
-        setProductId(pur.productId);
-        const qNum = Math.max(1, Number(quantity) || 1);
-        setAmount(String(pur.rate * qNum));
-        setAccount(pur.account);
-      }
+      if (pur) setProductId(pur.productId);
     }
   };
 
@@ -162,31 +169,24 @@ export function ReturnsPage() {
     if (nextType === 'sales_return') {
       const firstSale = state.sales[0];
       setOriginalRef(firstSale?.invoiceNo ?? '');
-      if (firstSale) {
-        setProductId(firstSale.productId);
-        setAmount(String(firstSale.rate));
-      }
+      if (firstSale) setProductId(firstSale.productId);
     } else {
       const firstPur = state.purchases[0];
       setOriginalRef(firstPur?.billNo ?? '');
-      if (firstPur) {
-        setProductId(firstPur.productId);
-        setAmount(String(firstPur.rate));
-      }
+      if (firstPur) setProductId(firstPur.productId);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const qtyNum = Math.max(0, Number(quantity) || 0);
-    const amountNum = Math.max(0, Number(amount) || 0);
 
     if (!originalRef.trim()) {
-      toast.error('Please enter or select the original invoice/bill number.');
+      toast.error('Please enter or select the original reference number.');
       return;
     }
     if (!productId) {
-      toast.error('Please select a product.');
+      toast.error('Please select a product SKU.');
       return;
     }
     if (qtyNum <= 0) {
@@ -204,58 +204,97 @@ export function ReturnsPage() {
       originalRef: originalRef.trim(),
       productId,
       quantity: qtyNum,
-      amount: amountNum,
-      account,
       reason: reason.trim(),
     });
 
     toast.success(
       type === 'sales_return'
-        ? `Sales return recorded (+${qtyNum} added back to stock)`
-        : `Purchase return recorded (-${qtyNum} deducted from stock)`,
+        ? `Customer return recorded (+${qtyNum} pcs added back to stock)`
+        : `Supplier return recorded (−${qtyNum} pcs deducted from stock)`,
     );
     setDialogOpen(false);
   };
 
-  const handleExportCSV = () => {
+  const handleDelete = (ret: ReturnEntry) => {
+    deleteReturn(ret.id);
+    toast.success(`Deleted return entry (${ret.originalRef})`);
+  };
+
+  const exportReturnsList = (
+    items: ReturnEntry[],
+    opts: { filename: string; title: string; subtitle: string },
+  ) => {
+    let custQty = 0;
+    let supQty = 0;
+    for (const r of items) {
+      if (r.type === 'sales_return') custQty += r.quantity;
+      else supQty += r.quantity;
+    }
+    const netQty = custQty - supQty;
+    const rows: (string | number)[][] = items.map((r) => {
+      const prod = productById[r.productId];
+      return [
+        formatDate(r.date),
+        r.type === 'sales_return' ? 'Customer Return' : 'Supplier Return',
+        r.originalRef,
+        prod ? `${prod.code} - ${prod.name}` : r.productId,
+        prod ? `${prod.size} / ${prod.color}` : '',
+        r.type === 'sales_return' ? `+${r.quantity} pcs` : `-${r.quantity} pcs`,
+        r.reason,
+      ];
+    });
+    if (items.length > 0) {
+      rows.push([
+        'TOTAL',
+        `${items.length} return(s)`,
+        '',
+        '',
+        '',
+        `${netQty > 0 ? '+' : ''}${netQty} pcs`,
+        `Cust +${custQty} / Sup -${supQty}`,
+      ]);
+    }
+
     exportToPDF({
-      filename: `returns-report-${todayISO()}`,
-      title: 'Sales & Purchase Returns Register',
-      subtitle: `${filteredReturns.length} return record(s) • All amounts in BDT`,
-      headers: [
-        'Date',
-        'Type',
-        'Original Invoice/Bill No',
-        'Product',
-        'Size/Color',
-        'Qty',
-        'Amount',
-        'Account',
-        'Reason',
-      ],
-      rows: filteredReturns.map((r) => {
-        const prod = productById[r.productId];
-        return [
-          formatDate(r.date),
-          r.type === 'sales_return' ? 'Sales Return' : 'Purchase Return',
-          r.originalRef,
-          prod ? `${prod.code} - ${prod.name}` : r.productId,
-          prod ? `${prod.size} / ${prod.color}` : '',
-          r.quantity,
-          formatBDT(r.amount),
-          r.account,
-          r.reason,
-        ];
-      }),
+      filename: opts.filename,
+      title: opts.title,
+      subtitle: opts.subtitle,
+      headers: ['Date', 'Type', 'Original Ref', 'Product', 'Size / Color', 'Qty', 'Reason'],
+      rows,
       company: state.company,
       summary: [
-        { label: 'Sales Returns', value: formatBDT(kpis.salesRetAmount), tone: 'danger' },
-        { label: 'Purchase Returns', value: formatBDT(kpis.purchaseRetAmount), tone: 'success' },
-        { label: 'Net Stock Impact', value: `${kpis.netStockImpact > 0 ? '+' : ''}${kpis.netStockImpact} pcs` },
+        { label: 'Customer Returns (+)', value: `+${custQty} pcs`, tone: 'success' },
+        { label: 'Supplier Returns (−)', value: `-${supQty} pcs`, tone: 'danger' },
+        {
+          label: 'Net Stock Impact',
+          value: `${netQty > 0 ? '+' : ''}${netQty} pcs`,
+        },
       ],
       orientation: 'landscape',
     });
+  };
+
+  const handleExportPDF = () => {
+    const scopeParts: string[] = [`${filteredReturns.length} return record(s)`];
+    if (dateFilter) scopeParts.push(`Date: ${formatDate(dateFilter)}`);
+    exportReturnsList(filteredReturns, {
+      filename: `product-returns-${dateFilter || todayISO()}`,
+      title: dateFilter
+        ? `Product Returns — ${formatDate(dateFilter)}`
+        : 'Product Returns Register',
+      subtitle: `${scopeParts.join(' • ')} • Pure unit quantities`,
+    });
     toast.success(`Opened Returns PDF (${filteredReturns.length} entries)`);
+  };
+
+  const handleExportDayPDF = (dayDate: string) => {
+    const dayItems = state.returns.filter((r) => r.date === dayDate);
+    exportReturnsList(dayItems, {
+      filename: `returns-${dayDate}`,
+      title: `Daily Product Returns Report — ${formatDate(dayDate)}`,
+      subtitle: `${dayItems.length} return record(s) on ${formatDate(dayDate)} • Pure unit quantities`,
+    });
+    toast.success(`Opened Returns PDF for ${formatDate(dayDate)}`);
   };
 
   return (
@@ -264,16 +303,16 @@ export function ReturnsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight">
-            Sales &amp; Purchase Returns
+            Product Returns
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Process customer refunds and supplier returns with automatic inventory &amp; ledger sync.
+            Track customer returns (+stock) and supplier returns (−stock).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
-            onClick={handleExportCSV}
+            onClick={handleExportPDF}
             className="rounded-xl text-xs sm:text-sm"
           >
             <Download className="h-4 w-4 mr-1.5" />
@@ -296,28 +335,28 @@ export function ReturnsPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Total Sales Returns
+              Customer Returns (+)
             </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-peach-soft text-peach">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
               <ArrowDownLeft className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-peach">
-            {formatBDT(kpis.salesRetAmount)}
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-success">
+            +{kpis.customerRetQty} pcs
           </p>
         </div>
 
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Total Purchase Returns
+              Supplier Returns (−)
             </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-peach-soft text-peach">
               <ArrowUpRight className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-success">
-            {formatBDT(kpis.purchaseRetAmount)}
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-peach">
+            −{kpis.supplierRetQty} pcs
           </p>
         </div>
 
@@ -336,36 +375,141 @@ export function ReturnsPage() {
         </div>
       </div>
 
+      {/* Daily Returns Totals */}
+      {dailyReturnTotals.length > 0 && (
+        <div className="card-surface p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-xs sm:text-sm font-semibold">Daily Returns Totals</h2>
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+              >
+                <X className="h-3.5 w-3.5" />
+                Show all dates
+              </button>
+            )}
+          </div>
+
+          <div className="overflow-x-auto -mx-4 px-4 sm:-mx-5 sm:px-5">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Date</TableHead>
+                  <TableHead className="text-right">Customer Returns (+)</TableHead>
+                  <TableHead className="text-right">Supplier Returns (−)</TableHead>
+                  <TableHead className="text-right">Net Impact</TableHead>
+                  <TableHead className="text-right">Export</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dailyReturnTotals.map((day) => {
+                  const active = dateFilter === day.date;
+                  return (
+                    <TableRow
+                      key={day.date}
+                      onClick={() => setDateFilter(active ? '' : day.date)}
+                      className={`cursor-pointer transition-colors ${
+                        active ? 'bg-lime-soft/60 hover:bg-lime-soft/80' : ''
+                      }`}
+                    >
+                      <TableCell className="whitespace-nowrap font-medium text-xs sm:text-sm">
+                        {formatDate(day.date)}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap tabular-nums text-xs sm:text-sm text-success font-medium">
+                        {day.customerUnits > 0 ? `+${day.customerUnits} pcs` : '—'}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap tabular-nums text-xs sm:text-sm text-peach font-medium">
+                        {day.supplierUnits > 0 ? `−${day.supplierUnits} pcs` : '—'}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap tabular-nums font-semibold text-xs sm:text-sm">
+                        {day.netImpact > 0 ? `+${day.netImpact}` : day.netImpact} pcs
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 rounded-lg text-xs"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleExportDayPDF(day.date);
+                          }}
+                        >
+                          <Download className="h-3.5 w-3.5 mr-1" />
+                          Export Day PDF
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
+
       {/* Table Card */}
       <div className="card-surface p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <Tabs
             value={tab}
             onValueChange={(v) => setTab(v as 'all' | 'sales_return' | 'purchase_return')}
-            className="w-full sm:w-auto"
+            className="w-full lg:w-auto"
           >
-            <TabsList className="w-full sm:w-auto overflow-x-auto flex-nowrap justify-start rounded-xl">
+            <TabsList className="w-full lg:w-auto overflow-x-auto flex-nowrap justify-start rounded-xl">
               <TabsTrigger value="all" className="rounded-lg text-xs shrink-0">
-                All Returns ({state.returns.length})
+                All ({state.returns.length})
               </TabsTrigger>
               <TabsTrigger value="sales_return" className="rounded-lg text-xs shrink-0">
-                Sales Returns ({state.returns.filter((r) => r.type === 'sales_return').length})
+                Customer Returns ({state.returns.filter((r) => r.type === 'sales_return').length})
               </TabsTrigger>
               <TabsTrigger value="purchase_return" className="rounded-lg text-xs shrink-0">
-                Purchase Returns (
+                Supplier Returns (
                 {state.returns.filter((r) => r.type === 'purchase_return').length})
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <div className="relative w-full sm:max-w-xs">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ref, product, or reason..."
-              className="pl-9 rounded-xl text-xs sm:text-sm"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            <div className="flex items-center gap-1.5">
+              <div className="relative">
+                <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  type="date"
+                  aria-label="Filter by date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="pl-8 w-[155px] rounded-xl text-xs sm:text-sm"
+                />
+              </div>
+              {dateFilter && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDateFilter('')}
+                  className="h-9 px-2.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5 mr-1" />
+                  Clear
+                </Button>
+              )}
+            </div>
+
+            <div className="relative flex-1 sm:w-[220px] sm:flex-initial">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search ref, SKU, or reason..."
+                className="pl-9 rounded-xl text-xs sm:text-sm"
+              />
+            </div>
           </div>
         </div>
 
@@ -375,25 +519,27 @@ export function ReturnsPage() {
               <TableRow className="hover:bg-transparent">
                 <TableHead>Date</TableHead>
                 <TableHead>Type</TableHead>
-                <TableHead>Original Invoice / Bill No.</TableHead>
+                <TableHead>Original Ref</TableHead>
                 <TableHead>Product (Size / Color)</TableHead>
-                <TableHead className="text-right">Quantity</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-                <TableHead>Account</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
                 <TableHead>Reason</TableHead>
+                {canEdit && <TableHead className="text-right">Action</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredReturns.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-10 text-muted-foreground">
+                  <TableCell
+                    colSpan={canEdit ? 7 : 6}
+                    className="text-center py-10 text-muted-foreground"
+                  >
                     No return records found.
                   </TableCell>
                 </TableRow>
               ) : (
                 filteredReturns.map((ret) => {
                   const product = productById[ret.productId];
-                  const isSalesReturn = ret.type === 'sales_return';
+                  const isCustomerReturn = ret.type === 'sales_return';
                   return (
                     <TableRow key={ret.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
@@ -402,23 +548,23 @@ export function ReturnsPage() {
                       <TableCell className="whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                            isSalesReturn
-                              ? 'bg-peach-soft text-peach'
-                              : 'bg-lime-soft text-success'
+                            isCustomerReturn
+                              ? 'bg-lime-soft text-success'
+                              : 'bg-peach-soft text-peach'
                           }`}
                         >
-                          {isSalesReturn ? (
+                          {isCustomerReturn ? (
                             <ArrowDownLeft className="h-3 w-3" />
                           ) : (
                             <ArrowUpRight className="h-3 w-3" />
                           )}
-                          {isSalesReturn ? 'Sales Return' : 'Purchase Return'}
+                          {isCustomerReturn ? 'Customer Return' : 'Supplier Return'}
                         </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-semibold text-xs">
                         {ret.originalRef}
                       </TableCell>
-                      <TableCell className="min-w-[170px]">
+                      <TableCell className="min-w-[180px]">
                         <div className="font-medium text-sm">
                           {product?.name ?? ret.productId}
                         </div>
@@ -428,29 +574,57 @@ export function ReturnsPage() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums font-semibold">
-                        <span className={isSalesReturn ? 'text-success' : 'text-peach'}>
-                          {isSalesReturn ? `+${ret.quantity}` : `-${ret.quantity}`}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums font-semibold">
-                        {formatBDT(ret.amount)}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ACCOUNT_BADGE[ret.account]}`}
-                        >
-                          {ret.account}
+                      <TableCell className="text-right whitespace-nowrap tabular-nums font-semibold">
+                        <span className={isCustomerReturn ? 'text-success' : 'text-peach'}>
+                          {isCustomerReturn ? `+${ret.quantity}` : `−${ret.quantity}`} pcs
                         </span>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground max-w-[260px]">
                         {ret.reason}
                       </TableCell>
+                      {canEdit && (
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive"
+                            title="Delete Return"
+                            onClick={() => handleDelete(ret)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })
               )}
             </TableBody>
+            {filteredReturns.length > 0 && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={4} className="font-semibold text-xs sm:text-sm">
+                    Total Returns ({filteredReturns.length} record
+                    {filteredReturns.length === 1 ? '' : 's'})
+                  </TableCell>
+                  <TableCell className="text-right whitespace-nowrap tabular-nums font-bold">
+                    <span
+                      className={
+                        filteredNetQty > 0
+                          ? 'text-success'
+                          : filteredNetQty < 0
+                            ? 'text-peach'
+                            : 'text-foreground'
+                      }
+                    >
+                      {filteredNetQty > 0 ? `+${filteredNetQty}` : filteredNetQty} pcs
+                    </span>
+                  </TableCell>
+                  <TableCell colSpan={canEdit ? 2 : 1} />
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
         </div>
       </div>
@@ -463,10 +637,10 @@ export function ReturnsPage() {
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-lime text-foreground">
                 <RotateCcw className="h-4 w-4" />
               </span>
-              Record Return Entry
+              Record Product Return
             </DialogTitle>
             <DialogDescription>
-              Log a customer sales return or a supplier purchase return.
+              Log a customer return (+stock) or a supplier return (−stock).
             </DialogDescription>
           </DialogHeader>
 
@@ -481,7 +655,7 @@ export function ReturnsPage() {
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                Sales Return (Customer)
+                Customer Return (+Stock)
               </button>
               <button
                 type="button"
@@ -492,7 +666,7 @@ export function ReturnsPage() {
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                Purchase Return (Supplier)
+                Supplier Return (−Stock)
               </button>
             </div>
 
@@ -501,15 +675,13 @@ export function ReturnsPage() {
               <p>
                 {type === 'sales_return' ? (
                   <>
-                    <strong className="text-foreground">Sales Return:</strong> Adds returned pieces
-                    back into stock, reduces Net Sales, and records a refund outflow from the
-                    selected account.
+                    <strong className="text-foreground">Customer Return:</strong> Adds returned
+                    units back into live SKU inventory.
                   </>
                 ) : (
                   <>
-                    <strong className="text-foreground">Purchase Return:</strong> Deducts returned
-                    pieces from stock and records a supplier refund inflow into the selected
-                    account.
+                    <strong className="text-foreground">Supplier Return:</strong> Deducts returned
+                    units sent back to the supplier from live SKU inventory.
                   </>
                 )}
               </p>
@@ -529,13 +701,13 @@ export function ReturnsPage() {
 
               <div className="space-y-1.5">
                 <Label htmlFor="ret-ref-select">
-                  Pick Existing {type === 'sales_return' ? 'Invoice' : 'Bill'}
+                  Pick Existing {type === 'sales_return' ? 'Dispatch Ref' : 'Receipt Ref'}
                 </Label>
                 <Select value={originalRef} onValueChange={handleSelectReference}>
                   <SelectTrigger id="ret-ref-select">
                     <SelectValue
                       placeholder={
-                        type === 'sales_return' ? 'Select invoice...' : 'Select bill...'
+                        type === 'sales_return' ? 'Select dispatch...' : 'Select receipt...'
                       }
                     />
                   </SelectTrigger>
@@ -543,12 +715,12 @@ export function ReturnsPage() {
                     {type === 'sales_return'
                       ? state.sales.map((s) => (
                           <SelectItem key={s.id} value={s.invoiceNo}>
-                            {s.invoiceNo} ({formatDate(s.date)} • {formatBDT(s.total)})
+                            {s.invoiceNo} ({formatDate(s.date)} • {s.quantity} pcs)
                           </SelectItem>
                         ))
                       : state.purchases.map((p) => (
                           <SelectItem key={p.id} value={p.billNo}>
-                            {p.billNo} ({formatDate(p.date)} • {formatBDT(p.total)})
+                            {p.billNo} ({formatDate(p.date)} • {p.quantity} pcs)
                           </SelectItem>
                         ))}
                   </SelectContent>
@@ -558,36 +730,18 @@ export function ReturnsPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="ret-ref-input">Original Invoice / Bill No.</Label>
+                <Label htmlFor="ret-ref-input">Original Ref</Label>
                 <Input
                   id="ret-ref-input"
                   value={originalRef}
                   onChange={(e) => setOriginalRef(e.target.value)}
-                  placeholder={type === 'sales_return' ? 'INV-2026-001' : 'PUR-2026-001'}
+                  placeholder={type === 'sales_return' ? 'OUT-2026-001' : 'IN-2026-001'}
                   required
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="ret-product">Product SKU</Label>
-                <Select value={productId} onValueChange={setProductId}>
-                  <SelectTrigger id="ret-product">
-                    <SelectValue placeholder="Select product" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {state.products.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.code} — {p.name} ({p.size}, {p.color})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="ret-qty">Quantity</Label>
+                <Label htmlFor="ret-qty">Quantity (pcs)</Label>
                 <Input
                   id="ret-qty"
                   type="number"
@@ -598,36 +752,22 @@ export function ReturnsPage() {
                   required
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ret-amount">Refund Amount (BDT)</Label>
-                <Input
-                  id="ret-amount"
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ret-account">Account</Label>
-                <Select
-                  value={account}
-                  onValueChange={(v) => setAccount(v as PaymentAccount)}
-                >
-                  <SelectTrigger id="ret-account">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCOUNTS.map((acc) => (
-                      <SelectItem key={acc.value} value={acc.value}>
-                        {acc.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ret-product">Product SKU</Label>
+              <Select value={productId} onValueChange={setProductId}>
+                <SelectTrigger id="ret-product">
+                  <SelectValue placeholder="Select product SKU" />
+                </SelectTrigger>
+                <SelectContent>
+                  {state.products.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.code} — {p.name} ({p.size}, {p.color})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">

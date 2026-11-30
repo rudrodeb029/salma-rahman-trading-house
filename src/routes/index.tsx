@@ -1,28 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Bell,
   Boxes,
-  CalendarCheck,
   Check,
   FileBarChart,
-  HandCoins,
-  Landmark,
   LayoutGrid,
   Menu,
   MoreVertical,
   Package,
   Plus,
-  Receipt,
   Search,
   Settings,
   Shield,
-  ShoppingCart,
   Truck,
   Undo2,
-  UserRound,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -37,20 +32,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { canAccessPage, canMutate, getAllowedPages, getRoleMeta } from "@/lib/rbac";
-import { AttendancePage } from "@/pages/AttendancePage";
-import { CashBankPage } from "@/pages/CashBankPage";
 import { CustomersPage } from "@/pages/CustomersPage";
 import { DashboardPage } from "@/pages/DashboardPage";
-import { ExpensesPage } from "@/pages/ExpensesPage";
 import { NotificationsPage } from "@/pages/NotificationsPage";
-import { OwnerLoansPage } from "@/pages/OwnerLoansPage";
 import { ProductsPage } from "@/pages/ProductsPage";
 import { PurchasesPage } from "@/pages/PurchasesPage";
 import { ReportsPage } from "@/pages/ReportsPage";
 import { ReturnsPage } from "@/pages/ReturnsPage";
 import { NewSaleDialog, SalesPage } from "@/pages/SalesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { StaffSalaryPage } from "@/pages/StaffSalaryPage";
 import { StockPage } from "@/pages/StockPage";
 import { SuppliersPage } from "@/pages/SuppliersPage";
 import { useErp } from "@/store/erp-store";
@@ -59,15 +49,17 @@ import type { PageId, Role } from "@/types/erp";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Salma Rahman Trading House — Garments ERP" },
+      { title: "Salma Rahman Trading House — Product & Stock Manager" },
       {
         name: "description",
-        content: "Sales, stock, cash, parties, payroll, and profit overview for Salma Rahman Trading House.",
+        content:
+          "Product catalog, live stock ledger, stock in/out, returns, damage tracking, and inventory reports for Salma Rahman Trading House.",
       },
-      { property: "og:title", content: "Salma Rahman Trading House — Garments ERP" },
+      { property: "og:title", content: "Salma Rahman Trading House — Product & Stock Manager" },
       {
         property: "og:description",
-        content: "Sales, stock, cash, parties, payroll, and profit overview for Salma Rahman Trading House.",
+        content:
+          "Product catalog, live stock ledger, stock in/out, returns, damage tracking, and inventory reports for Salma Rahman Trading House.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -94,34 +86,27 @@ const NAV_GROUPS: Array<{ group: string; items: NavItem[] }> = [
     group: "Inventory",
     items: [
       { id: "products", label: "Products", icon: Package },
-      { id: "stock", label: "Stock", icon: Boxes },
+      { id: "stock", label: "Stock & Damage", icon: Boxes },
     ],
   },
   {
-    group: "Transactions",
+    group: "Stock Movement",
     items: [
-      { id: "sales", label: "Sales", icon: ShoppingCart },
-      { id: "purchases", label: "Purchases", icon: Receipt },
+      { id: "purchases", label: "Stock In", icon: ArrowDownToLine },
+      { id: "sales", label: "Stock Out", icon: ArrowUpFromLine },
       { id: "returns", label: "Returns", icon: Undo2 },
-      { id: "expenses", label: "Expenses", icon: Wallet },
-      { id: "cash-bank", label: "Cash & Bank", icon: Landmark },
     ],
   },
   {
-    group: "Parties",
+    group: "Directory",
     items: [
       { id: "customers", label: "Customers", icon: Users },
       { id: "suppliers", label: "Suppliers", icon: Truck },
     ],
   },
   {
-    group: "People & Finance",
-    items: [
-      { id: "staff", label: "Staff & Salary", icon: UserRound },
-      { id: "attendance", label: "Attendance", icon: CalendarCheck },
-      { id: "owner-loans", label: "Owner & Loans", icon: HandCoins },
-      { id: "reports", label: "Reports", icon: FileBarChart },
-    ],
+    group: "Insights",
+    items: [{ id: "reports", label: "Reports", icon: FileBarChart }],
   },
 ];
 
@@ -133,13 +118,8 @@ const ALL_PAGE_IDS = new Set<PageId>([
   "sales",
   "purchases",
   "returns",
-  "expenses",
-  "cash-bank",
   "customers",
   "suppliers",
-  "staff",
-  "attendance",
-  "owner-loans",
   "reports",
   "settings",
 ]);
@@ -236,7 +216,7 @@ function AppShell() {
   }, [role]);
 
   const breadcrumb = getPageBreadcrumb(activePage);
-  const canCreateSale = canMutate(role, "sales");
+  const canCreateStockOut = canMutate(role, "sales");
   const companyInitials = (state.company.logoText || state.company.name.slice(0, 2) || "SR")
     .slice(0, 2)
     .toUpperCase();
@@ -263,20 +243,10 @@ function AppShell() {
         return <PurchasesPage />;
       case "returns":
         return <ReturnsPage />;
-      case "expenses":
-        return <ExpensesPage />;
-      case "cash-bank":
-        return <CashBankPage />;
       case "customers":
         return <CustomersPage />;
       case "suppliers":
         return <SuppliersPage />;
-      case "staff":
-        return <StaffSalaryPage />;
-      case "attendance":
-        return <AttendancePage />;
-      case "owner-loans":
-        return <OwnerLoansPage />;
       case "reports":
         return <ReportsPage />;
       case "settings":
@@ -437,7 +407,7 @@ function AppShell() {
                   <DropdownMenuItem
                     key={r}
                     onClick={() => handleRoleSwitch(r)}
-                    className="flex items-start gap-2.5 rounded-xl px-2.5 py-2 cursor-pointer"
+                    className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2"
                   >
                     <div className="mt-0.5 size-4 shrink-0">
                       {isCurrent && <Check className="size-4 text-success" />}
@@ -503,33 +473,29 @@ function AppShell() {
               onClick={() => navigate("notifications")}
               className={`ml-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:ml-0 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${
                 activePage === "notifications"
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "bg-card hover:bg-accent"
+                  ? "border-primary bg-transparent text-foreground"
+                  : "bg-transparent text-foreground hover:bg-accent"
               }`}
             >
               <Bell className="size-3.5 sm:size-4" />
               <span className="hidden sm:inline">Alerts</span>
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none sm:text-[11px] ${
-                  unreadAlertCount > 0
-                    ? activePage === "notifications"
-                      ? "bg-lime text-primary"
-                      : "bg-peach-soft text-peach"
-                    : "text-muted-foreground"
+                  unreadAlertCount > 0 ? "text-peach" : "text-muted-foreground"
                 }`}
               >
                 {unreadAlertCount}
               </span>
             </button>
 
-            {/* + New Sale button */}
-            {canCreateSale && (
+            {/* + Stock Out button */}
+            {canCreateStockOut && (
               <button
                 onClick={() => setNewSaleOpen(true)}
-                className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-md transition hover:bg-primary/90 sm:gap-2 sm:px-5 sm:py-2 sm:text-sm"
+                className="flex items-center gap-1.5 rounded-full border border-border bg-transparent px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent sm:gap-2 sm:px-5 sm:py-2 sm:text-sm"
               >
                 <Plus className="size-3.5 sm:size-4" />
-                <span className="hidden sm:inline">New Sale</span>
+                <span className="hidden sm:inline">Stock Out</span>
               </button>
             )}
 
@@ -543,7 +509,7 @@ function AppShell() {
           </header>
 
           {/* Active Page Content */}
-          <div key={activePage} className="mt-5 sm:mt-6 animate-page-enter">
+          <div key={activePage} className="mt-5 animate-page-enter sm:mt-6">
             {renderPage()}
           </div>
         </main>
@@ -555,12 +521,12 @@ function AppShell() {
         onOpenChange={setCmdOpen}
         onNavigate={navigate}
         onNewSale={() => {
-          if (canCreateSale) setNewSaleOpen(true);
+          if (canCreateStockOut) setNewSaleOpen(true);
         }}
       />
 
-      {/* Global New Sale Dialog */}
-      {canCreateSale && (
+      {/* Global Stock Out Dialog */}
+      {canCreateStockOut && (
         <NewSaleDialog open={newSaleOpen} onOpenChange={setNewSaleOpen} />
       )}
     </div>

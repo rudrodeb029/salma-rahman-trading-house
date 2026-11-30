@@ -22,7 +22,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { exportToPDF, formatBDT, todayISO } from "@/lib/format";
+import { exportToPDF, todayISO } from "@/lib/format";
 import { getRoleMeta } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
 import type { Role } from "@/types/erp";
@@ -35,17 +35,15 @@ const PERMISSION_MATRIX: Array<{
   manager: "Full" | "View" | "No";
   salesperson: "Full" | "View" | "No";
 }> = [
-  { capability: "Dashboard & KPIs", owner: "Full", manager: "View", salesperson: "View" },
-  { capability: "Gross Profit & Net Profit", owner: "Full", manager: "No", salesperson: "No" },
-  { capability: "Sales & Invoices", owner: "Full", manager: "Full", salesperson: "Full" },
-  { capability: "Products & Live Stock", owner: "Full", manager: "Full", salesperson: "View" },
-  { capability: "Purchases & Returns / Damages", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Operating Expenses", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Customers & Suppliers Ledger", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Cash & Bank Ledger", owner: "Full", manager: "No", salesperson: "No" },
-  { capability: "Staff, Attendance & Salaries", owner: "Full", manager: "No", salesperson: "No" },
-  { capability: "Owner Equity & Business Loans", owner: "Full", manager: "No", salesperson: "No" },
-  { capability: "Operational Reports (CSV/Print)", owner: "Full", manager: "Full", salesperson: "No" },
+  { capability: "Dashboard & Stock KPIs", owner: "Full", manager: "View", salesperson: "View" },
+  { capability: "Notifications & Stock Alerts", owner: "Full", manager: "Full", salesperson: "Full" },
+  { capability: "Products Catalog (SKUs)", owner: "Full", manager: "Full", salesperson: "View" },
+  { capability: "Stock Ledger & Damage Log", owner: "Full", manager: "Full", salesperson: "View" },
+  { capability: "Stock Out (Dispatch)", owner: "Full", manager: "Full", salesperson: "Full" },
+  { capability: "Stock In (Receiving)", owner: "Full", manager: "Full", salesperson: "No" },
+  { capability: "Customer & Supplier Returns", owner: "Full", manager: "Full", salesperson: "No" },
+  { capability: "Customers & Suppliers Directory", owner: "Full", manager: "Full", salesperson: "No" },
+  { capability: "Inventory Reports (PDF)", owner: "Full", manager: "Full", salesperson: "No" },
   { capability: "Company Setup & Role Admin", owner: "Full", manager: "No", salesperson: "No" },
 ];
 
@@ -58,10 +56,6 @@ export function SettingsPage() {
   const [logoDataUrl, setLogoDataUrl] = useState<string | undefined>(state.company.logoDataUrl);
   const [address, setAddress] = useState(state.company.address);
   const [phone, setPhone] = useState(state.company.phone);
-  const [openingCash, setOpeningCash] = useState(String(state.company.openingCash));
-  const [openingBank, setOpeningBank] = useState(String(state.company.openingBank));
-  const [openingBkash, setOpeningBkash] = useState(String(state.company.openingBkash));
-  const [openingNagad, setOpeningNagad] = useState(String(state.company.openingNagad));
 
   useEffect(() => {
     setName(state.company.name);
@@ -70,10 +64,6 @@ export function SettingsPage() {
     setLogoDataUrl(state.company.logoDataUrl);
     setAddress(state.company.address);
     setPhone(state.company.phone);
-    setOpeningCash(String(state.company.openingCash));
-    setOpeningBank(String(state.company.openingBank));
-    setOpeningBkash(String(state.company.openingBkash));
-    setOpeningNagad(String(state.company.openingNagad));
   }, [state.company]);
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -87,7 +77,7 @@ export function SettingsPage() {
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setLogoDataUrl(reader.result);
-        toast.success("Logo preview loaded. Click Save Changes to apply.");
+        toast.success("Logo preview loaded — click Save Changes to apply");
       }
     };
     reader.readAsDataURL(file);
@@ -106,12 +96,8 @@ export function SettingsPage() {
       logoDataUrl,
       address: address.trim(),
       phone: phone.trim(),
-      openingCash: Math.max(0, Number(openingCash) || 0),
-      openingBank: Math.max(0, Number(openingBank) || 0),
-      openingBkash: Math.max(0, Number(openingBkash) || 0),
-      openingNagad: Math.max(0, Number(openingNagad) || 0),
     });
-    toast.success("Company setup & opening balances saved");
+    toast.success("Company setup saved");
   };
 
   const handleResetDemo = () => {
@@ -127,7 +113,7 @@ export function SettingsPage() {
             Settings
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Company identity, opening cash/bank balances, and role-based access control.
+            Company identity, branding, and role-based inventory access control.
           </p>
         </div>
         <button
@@ -136,22 +122,17 @@ export function SettingsPage() {
             exportToPDF({
               filename: `company-profile-rbac-${todayISO()}`,
               title: "Company Setup & Role Access Policy",
-              subtitle: "Opening balances and permission matrix",
+              subtitle: "Organization identity and inventory permission matrix",
               headers: ["Setting / Field", "Value"],
               rows: [
                 ["Company Name", state.company.name],
                 ["Tagline", state.company.tagline],
-                ["Currency", `${state.company.currency} (৳)`],
                 ["Address", state.company.address],
                 ["Phone", state.company.phone],
-                ["Opening Cash Balance", formatBDT(state.company.openingCash)],
-                ["Opening Bank Balance", formatBDT(state.company.openingBank)],
-                ["Opening bKash Balance", formatBDT(state.company.openingBkash)],
-                ["Opening Nagad Balance", formatBDT(state.company.openingNagad)],
                 ["Active Role", getRoleMeta(state.currentRole).label],
                 ["Owner Access", getRoleMeta("owner").description],
                 ["Manager Access", getRoleMeta("manager").description],
-                ["Salesperson Access", getRoleMeta("salesperson").description],
+                ["Staff / Salesperson Access", getRoleMeta("salesperson").description],
               ],
               company: state.company,
               orientation: "portrait",
@@ -174,6 +155,9 @@ export function SettingsPage() {
             </div>
             <div>
               <h2 className="text-base font-semibold sm:text-lg">Company Setup</h2>
+              <p className="text-xs text-muted-foreground">
+                Shown in sidebar branding, dispatch slips, and PDF reports
+              </p>
             </div>
           </div>
           <button
@@ -255,14 +239,6 @@ export function SettingsPage() {
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Currency</label>
-              <input
-                value="BDT (৳) — Bangladeshi Taka"
-                readOnly
-                className="mt-1.5 w-full rounded-xl border bg-muted px-3.5 py-2 text-sm text-muted-foreground outline-none"
-              />
-            </div>
-            <div>
               <label className="text-xs font-medium text-muted-foreground">Phone</label>
               <input
                 value={phone}
@@ -270,59 +246,12 @@ export function SettingsPage() {
                 className="mt-1.5 w-full rounded-xl border bg-background px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Shop Address</label>
+            <div className="sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">Shop / Warehouse Address</label>
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 className="mt-1.5 w-full rounded-xl border bg-background px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Opening Balances */}
-        <div className="mt-6 border-t pt-5">
-          <h3 className="text-sm font-semibold">Opening Cash &amp; Bank Balances (BDT)</h3>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Opening Cash (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={openingCash}
-                onChange={(e) => setOpeningCash(e.target.value)}
-                className="mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Opening Bank (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={openingBank}
-                onChange={(e) => setOpeningBank(e.target.value)}
-                className="mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Opening bKash (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={openingBkash}
-                onChange={(e) => setOpeningBkash(e.target.value)}
-                className="mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Opening Nagad (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={openingNagad}
-                onChange={(e) => setOpeningNagad(e.target.value)}
-                className="mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
           </div>
@@ -340,6 +269,9 @@ export function SettingsPage() {
               <h2 className="text-base font-semibold sm:text-lg">
                 User Access &amp; Role Simulator
               </h2>
+              <p className="text-xs text-muted-foreground">
+                Switch active role to preview sidebar access and inventory permissions
+              </p>
             </div>
           </div>
         </div>
@@ -388,7 +320,7 @@ export function SettingsPage() {
                 <th className="py-2.5 pr-4">Module / Capability</th>
                 <th className="py-2.5 px-3 text-center">Owner</th>
                 <th className="py-2.5 px-3 text-center">Manager</th>
-                <th className="py-2.5 pl-3 text-center">Salesperson</th>
+                <th className="py-2.5 pl-3 text-center">Staff / Sales</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -416,8 +348,8 @@ export function SettingsPage() {
         <div className="min-w-0">
           <h3 className="text-base font-semibold">Reset Demo Data</h3>
           <p className="text-xs text-muted-foreground sm:text-sm">
-            Restore all products, sales, purchases, expenses, staff, and balances to the default
-            Salma Rahman Trading House seed dataset.
+            Restore all products, stock in/out, returns, damages, and directory records to the
+            default Salma Rahman Trading House seed dataset.
           </p>
         </div>
         <AlertDialog>
@@ -432,10 +364,11 @@ export function SettingsPage() {
           </AlertDialogTrigger>
           <AlertDialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl">
             <AlertDialogHeader>
-              <AlertDialogTitle>Reset all ERP data to demo defaults?</AlertDialogTitle>
+              <AlertDialogTitle>Reset all stock data to demo defaults?</AlertDialogTitle>
               <AlertDialogDescription>
-                This will overwrite all local changes you made to products, sales, purchases,
-                expenses, parties, salaries, and company settings. This action cannot be undone.
+                This will overwrite all local changes you made to products, stock movements,
+                returns, damages, customers, suppliers, and company settings. This action cannot be
+                undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

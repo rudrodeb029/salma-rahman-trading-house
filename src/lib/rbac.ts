@@ -16,13 +16,8 @@ const OWNER_PAGES: PageId[] = [
   'sales',
   'purchases',
   'returns',
-  'expenses',
-  'cash-bank',
   'customers',
   'suppliers',
-  'staff',
-  'attendance',
-  'owner-loans',
   'reports',
   'settings',
 ];
@@ -35,7 +30,6 @@ const MANAGER_PAGES: PageId[] = [
   'sales',
   'purchases',
   'returns',
-  'expenses',
   'customers',
   'suppliers',
   'reports',
@@ -44,9 +38,9 @@ const MANAGER_PAGES: PageId[] = [
 const SALESPERSON_PAGES: PageId[] = [
   'dashboard',
   'notifications',
-  'sales',
-  'stock',
   'products',
+  'stock',
+  'sales',
 ];
 
 const ROLE_PAGES: Record<Role, PageId[]> = {
@@ -56,13 +50,12 @@ const ROLE_PAGES: Record<Role, PageId[]> = {
 };
 
 const MANAGER_MUTABLE_MODULES = new Set<string>([
+  'products',
+  'stock',
   'sales',
   'purchases',
-  'stock',
-  'products',
   'returns',
   'damages',
-  'expenses',
   'customers',
   'suppliers',
   'notifications',
@@ -75,21 +68,21 @@ const ROLE_META_MAP: Record<Role, RoleMeta> = {
     role: 'owner',
     label: 'Owner (Admin)',
     shortLabel: 'Owner',
-    description: 'Full access to all modules, profit & loss, cash/bank, staff salaries, loans, and company setup.',
+    description: 'Full access to all inventory modules, stock adjustments, reports, and company settings.',
     badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   },
   manager: {
     role: 'manager',
     label: 'Branch Manager',
     shortLabel: 'Manager',
-    description: 'Manages sales, purchases, stock, returns, expenses, customers, suppliers, and operational reports (no profit figures).',
+    description: 'Manages products, stock in/out, returns, damages, customers, suppliers, and inventory reports.',
     badgeColor: 'bg-blue-100 text-blue-800 border-blue-200',
   },
   salesperson: {
     role: 'salesperson',
-    label: 'Salesperson',
-    shortLabel: 'Sales',
-    description: 'Creates sales invoices and checks live stock & product catalog (read-only stock, no profit or cost reports).',
+    label: 'Staff / Salesperson',
+    shortLabel: 'Staff',
+    description: 'Records Stock Out dispatches and views live stock levels and product catalog (read-only).',
     badgeColor: 'bg-amber-100 text-amber-800 border-amber-200',
   },
 };
@@ -100,10 +93,6 @@ export function getAllowedPages(role: Role): PageId[] {
 
 export function canAccessPage(role: Role, page: PageId): boolean {
   return ROLE_PAGES[role].includes(page);
-}
-
-export function canViewProfit(role: Role): boolean {
-  return role === 'owner';
 }
 
 export function canMutate(role: Role, module: string): boolean {
