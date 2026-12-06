@@ -586,7 +586,7 @@ export function CustomersPage() {
                     <TableRow>
                       <TableHead>Date</TableHead>
                       <TableHead>Ref</TableHead>
-                      <TableHead>Product SKU</TableHead>
+                      <TableHead>Product (CN Number)</TableHead>
                       <TableHead className="text-right">Qty</TableHead>
                       <TableHead>Salesperson</TableHead>
                     </TableRow>
@@ -613,7 +613,7 @@ export function CustomersPage() {
                               {prod ? (
                                 <span>
                                   <span className="font-mono text-muted-foreground">{prod.code}</span>{' '}
-                                  — {prod.name} ({prod.size}, {prod.color})
+                                  — {prod.name}
                                 </span>
                               ) : (
                                 sale.productId

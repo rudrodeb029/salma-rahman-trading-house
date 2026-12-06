@@ -256,9 +256,10 @@ export function exportToPDF(options: PdfExportOptions): void {
     .brand-logo-img {
       width: 48px;
       height: 48px;
-      border-radius: 10px;
-      object-fit: cover;
-      border: 1px solid #e4e4e0;
+      object-fit: contain;
+      background: transparent;
+      border: none;
+      box-shadow: none;
     }
     .brand-logo-badge {
       width: 48px;

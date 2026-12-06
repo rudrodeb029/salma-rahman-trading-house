@@ -73,7 +73,7 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (page: PageId) =
             Notifications & Alerts
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Live inventory alerts for out-of-stock SKUs, low-stock reorder limits, and high damage.
+            Live inventory alerts for out-of-stock products, low-stock reorder limits, and high damage.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

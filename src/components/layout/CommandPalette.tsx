@@ -74,7 +74,7 @@ export function CommandPalette({
       <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg overflow-hidden rounded-2xl p-0">
         <DialogTitle className="sr-only">Command Palette</DialogTitle>
         <Command className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-input]]:h-11 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-2.5 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4">
-          <CommandInput placeholder="Search pages, products (SKU, size, color), customers, suppliers..." />
+          <CommandInput placeholder="Search pages, products (CN number, name), customers, suppliers..." />
           <CommandList className="max-h-[65vh] sm:max-h-[420px]">
             <CommandEmpty>No matching pages, products, or parties found.</CommandEmpty>
 
@@ -143,19 +143,14 @@ export function CommandPalette({
                     return (
                       <CommandItem
                         key={prod.id}
-                        value={`product ${prod.code} ${prod.name} ${prod.category} ${prod.size} ${prod.color} ${prod.brand}`}
+                        value={`product ${prod.code} ${prod.name} ${prod.category}`}
                         onSelect={() => runAndClose(() => onNavigate("products"))}
                       >
                         <Package className="size-4 text-muted-foreground" />
                         <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-sm font-medium">
-                            {prod.name}{" "}
-                            <span className="text-xs font-normal text-muted-foreground">
-                              ({prod.size} · {prod.color})
-                            </span>
-                          </span>
+                          <span className="truncate text-sm font-medium">{prod.name}</span>
                           <span className="text-[11px] text-muted-foreground">
-                            {prod.code} · {prod.brand}
+                            {prod.code} · {prod.category}
                           </span>
                         </div>
                         <span

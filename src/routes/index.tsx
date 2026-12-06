@@ -290,7 +290,7 @@ function AppShell() {
               <img
                 src={state.company.logoDataUrl}
                 alt={state.company.name}
-                className="size-11 shrink-0 rounded-xl object-cover shadow-md"
+                className="size-11 shrink-0 object-contain"
               />
             ) : (
               <div className="grid size-11 shrink-0 place-items-center rounded-xl bar-dark shadow-md">

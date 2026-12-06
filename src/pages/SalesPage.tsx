@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Boxes,
   Calendar,
+  Check,
+  ChevronDown,
   Download,
   FileText,
   PackageMinus,
@@ -18,9 +20,14 @@ import { toast } from 'sonner';
 import { useErp } from '@/store/erp-store';
 import { calcCourierSummary } from '@/lib/calculations';
 import { exportToPDF, formatDate, todayISO } from '@/lib/format';
+import {
+  ALL_GARMENT_OPTIONS,
+  PRODUCT_CATEGORIES,
+} from '@/lib/garment-presets';
+import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
 import { COURIER_PRESETS } from '@/types/erp';
-import type { Sale } from '@/types/erp';
+import type { ProductCategory, Sale } from '@/types/erp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -49,8 +56,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-const CUSTOM_COURIER_VALUE = '__custom__';
-
 function generateNextInvoiceNo(sales: Sale[]): string {
   const year = new Date().getFullYear();
   let maxSeq = 0;
@@ -71,7 +76,7 @@ export function NewSaleDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { state, stockByProductId, addSale } = useErp();
+  const { state, stockByProductId, addProduct, addSale } = useErp();
 
   const customers = useMemo(
     () => state.parties.filter((p) => p.type === 'customer'),
@@ -87,52 +92,89 @@ export function NewSaleDialog({
   }, [state.sales]);
 
   const [date, setDate] = useState(todayISO());
-  const [invoiceNo, setInvoiceNo] = useState('');
-  const [customerId, setCustomerId] = useState('');
-  const [productId, setProductId] = useState('');
+  const [orderNumber, setOrderNumber] = useState('');
+  const [productName, setProductName] = useState('');
+  const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
   const [quantity, setQuantity] = useState('1');
-  const [salesperson, setSalesperson] = useState('Salma Rahman');
   const [courierSelect, setCourierSelect] = useState<string>(COURIER_PRESETS[0]);
-  const [customCourier, setCustomCourier] = useState('');
   const [trackingNo, setTrackingNo] = useState('');
   const [note, setNote] = useState('');
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
       setDate(todayISO());
-      setInvoiceNo(generateNextInvoiceNo(state.sales));
-      setCustomerId(customers[0]?.id ?? '');
-      setProductId(state.products[0]?.id ?? '');
+      setOrderNumber('');
+      setProductName('');
+      setProductCategory('T-Shirt');
       setQuantity('1');
-      setSalesperson(knownSalespersons[0] ?? 'Salma Rahman');
       setCourierSelect(COURIER_PRESETS[0]);
-      setCustomCourier('');
       setTrackingNo('');
       setNote('');
+      setNameDropdownOpen(false);
     }
-  }, [open, customers, state.products, state.sales, knownSalespersons]);
+  }, [open]);
 
-  const selectedProduct = useMemo(
-    () => state.products.find((p) => p.id === productId),
-    [state.products, productId],
-  );
+  const filteredGarmentOptions = useMemo(() => {
+    const q = productName.trim().toLowerCase();
+    if (!q) return ALL_GARMENT_OPTIONS;
+    const isExactMatch = ALL_GARMENT_OPTIONS.some((opt) => opt.name.toLowerCase() === q);
+    if (isExactMatch) return ALL_GARMENT_OPTIONS;
+    const matches = ALL_GARMENT_OPTIONS.filter(
+      (opt) =>
+        opt.name.toLowerCase().includes(q) ||
+        opt.category.toLowerCase().includes(q) ||
+        (opt.parentGroup?.toLowerCase().includes(q) ?? false),
+    );
+    return matches.length > 0 ? matches : ALL_GARMENT_OPTIONS;
+  }, [productName]);
 
-  const availableStock = selectedProduct
-    ? (stockByProductId[selectedProduct.id]?.currentStock ?? 0)
-    : 0;
+  const selectedProductStock = useMemo(() => {
+    const nameKey = productName.trim().toLowerCase();
+    let productTotal = 0;
+    let categoryTotal = 0;
+    let bestProduct: (typeof state.products)[number] | undefined;
+    let bestStock = -1;
+
+    for (const p of state.products) {
+      const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+      if (p.category === productCategory) {
+        categoryTotal += qty;
+      }
+      if (nameKey && p.name.toLowerCase() === nameKey) {
+        productTotal += qty;
+        if (qty > bestStock) {
+          bestStock = qty;
+          bestProduct = p;
+        }
+      }
+    }
+    return { productTotal, categoryTotal, bestProduct };
+  }, [state.products, stockByProductId, productName, productCategory]);
 
   const qtyNum = Math.max(0, Number(quantity) || 0);
-  const exceedsStock = selectedProduct !== undefined && qtyNum > availableStock;
-  const isCustomCourier = courierSelect === CUSTOM_COURIER_VALUE;
+  const availableStock = productName.trim()
+    ? selectedProductStock.productTotal
+    : selectedProductStock.categoryTotal;
+  const exceedsStock = productName.trim().length > 0 && qtyNum > selectedProductStock.productTotal;
+
+  const selectGarmentOption = (option: GarmentOption) => {
+    setProductName(option.name);
+    setProductCategory(option.category);
+    setNameDropdownOpen(false);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerId) {
-      toast.error('Please select a customer.');
+    const trimmedOrder = orderNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
+
+    if (!trimmedOrder || !trimmedName) {
+      toast.error('Please enter Order Number and Product Name.');
       return;
     }
-    if (!productId) {
-      toast.error('Please select a product SKU.');
+    if (!trackingNo.trim()) {
+      toast.error('Please enter Order ID.');
       return;
     }
     if (qtyNum <= 0) {
@@ -140,23 +182,29 @@ export function NewSaleDialog({
       return;
     }
 
-    const resolvedCourier = isCustomCourier
-      ? customCourier.trim() || 'Direct Pickup'
-      : courierSelect;
+    const resolvedCourier = courierSelect || COURIER_PRESETS[0];
 
-    if (isCustomCourier && !customCourier.trim()) {
-      toast.error('Please enter the custom courier name.');
-      return;
+    let resolvedProductId = selectedProductStock.bestProduct?.id;
+    if (!resolvedProductId) {
+      const createdProd = addProduct({
+        date: date || todayISO(),
+        code: trimmedOrder,
+        name: trimmedName,
+        category: productCategory,
+        unit: 'piece',
+        openingStock: 0,
+        lowStockLimit: 15,
+      });
+      resolvedProductId = createdProd.id;
     }
 
-    const trimmedRef = invoiceNo.trim() || generateNextInvoiceNo(state.sales);
     const created = addSale({
-      date,
-      invoiceNo: trimmedRef,
-      customerId,
-      productId,
+      date: date || todayISO(),
+      invoiceNo: trimmedOrder || generateNextInvoiceNo(state.sales),
+      customerId: customers[0]?.id ?? '',
+      productId: resolvedProductId,
       quantity: qtyNum,
-      salesperson: salesperson.trim() || 'Salma Rahman',
+      salesperson: knownSalespersons[0] ?? 'Salma Rahman',
       courier: resolvedCourier,
       trackingNo: trackingNo.trim() || undefined,
       note: note.trim() || undefined,
@@ -170,109 +218,195 @@ export function NewSaleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl">
+      <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-lg">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-lime text-foreground">
-              <PackageMinus className="h-4 w-4" />
-            </span>
+          <DialogTitle className="text-lg font-semibold sm:text-xl">
             Record Stock Out
           </DialogTitle>
-          <DialogDescription>
-            Dispatch garment units to a customer via courier or pickup. Live SKU stock updates
-            immediately.
+          <DialogDescription className="sr-only">
+            Dispatch garment units via courier or pickup.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <Label htmlFor="out-date">Date</Label>
+              <Label htmlFor="out-order-no">Order Number *</Label>
+              <Input
+                id="out-order-no"
+                value={orderNumber}
+                onChange={(e) => setOrderNumber(e.target.value)}
+                placeholder="Enter order number..."
+                className="rounded-xl font-mono uppercase"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="out-product-name">Product Name *</Label>
+              <div className="relative">
+                <Input
+                  id="out-product-name"
+                  value={productName}
+                  onFocus={() => setNameDropdownOpen(true)}
+                  onBlur={() => setTimeout(() => setNameDropdownOpen(false), 150)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setNameDropdownOpen(false);
+                  }}
+                  onChange={(e) => {
+                    setProductName(e.target.value);
+                    setNameDropdownOpen(true);
+                  }}
+                  placeholder="Select or type product name..."
+                  autoComplete="off"
+                  className="rounded-xl pr-9"
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label="Toggle product list"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setNameDropdownOpen((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${
+                      nameDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {nameDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg">
+                    {filteredGarmentOptions.map((option) => {
+                      const selected =
+                        productName.trim().toLowerCase() === option.name.toLowerCase();
+                      return (
+                        <button
+                          key={option.name}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => selectGarmentOption(option)}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                            selected
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-foreground hover:bg-secondary'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            {selected ? (
+                              <Check className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <span className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span className="truncate font-medium">{option.name}</span>
+                            {option.parentGroup && option.name !== option.parentGroup && (
+                              <span
+                                className={`text-[10px] ${
+                                  selected
+                                    ? 'text-primary-foreground/80'
+                                    : 'text-muted-foreground'
+                                }`}
+                              >
+                                ({option.parentGroup})
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              selected
+                                ? 'bg-primary-foreground/20 text-primary-foreground'
+                                : 'bg-secondary text-muted-foreground'
+                            }`}
+                          >
+                            {option.category}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="out-date">Date *</Label>
               <Input
                 id="out-date"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
+                className="rounded-xl"
                 required
               />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="out-ref">Ref / Invoice No.</Label>
-              <Input
-                id="out-ref"
-                value={invoiceNo}
-                onChange={(e) => setInvoiceNo(e.target.value)}
-                placeholder="OUT-2026-001"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="out-customer">Customer</Label>
-              <Select value={customerId} onValueChange={setCustomerId}>
-                <SelectTrigger id="out-customer">
-                  <SelectValue placeholder="Select customer" />
-                </SelectTrigger>
-                <SelectContent>
-                  {customers.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name} ({c.shopName})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="out-salesperson">Salesperson</Label>
-              <Input
-                id="out-salesperson"
-                list="salesperson-options"
-                value={salesperson}
-                onChange={(e) => setSalesperson(e.target.value)}
-                placeholder="Staff name"
-                required
-              />
-              <datalist id="salesperson-options">
-                {knownSalespersons.map((sp) => (
-                  <option key={sp} value={sp} />
+              <Label htmlFor="out-type">Type *</Label>
+              <select
+                id="out-type"
+                value={productCategory}
+                onChange={(e) => setProductCategory(e.target.value as ProductCategory)}
+                className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                {PRODUCT_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
                 ))}
-              </datalist>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="out-unit">Unit</Label>
+              <Input
+                id="out-unit"
+                value="Piece (pcs)"
+                readOnly
+                className="rounded-xl bg-secondary/40 text-muted-foreground"
+              />
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="out-product">Product SKU</Label>
-              {selectedProduct && (
-                <span
-                  className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                    availableStock <= selectedProduct.lowStockLimit
-                      ? 'bg-peach-soft text-peach'
-                      : 'bg-lime-soft text-foreground'
-                  }`}
-                >
-                  Available Stock: {availableStock} pcs
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <Label htmlFor="out-qty">Quantity Out *</Label>
+                <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                  {productName.trim()
+                    ? `${productName.trim()} (${productCategory}): ${availableStock.toLocaleString('en-IN')} pcs`
+                    : `${productCategory}: ${availableStock.toLocaleString('en-IN')} pcs`}
                 </span>
-              )}
+              </div>
+              <Input
+                id="out-qty"
+                type="number"
+                min={1}
+                step="1"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="rounded-xl tabular-nums"
+                required
+              />
             </div>
-            <Select value={productId} onValueChange={setProductId}>
-              <SelectTrigger id="out-product">
-                <SelectValue placeholder="Select product SKU" />
-              </SelectTrigger>
-              <SelectContent>
-                {state.products.map((p) => {
-                  const st = stockByProductId[p.id]?.currentStock ?? 0;
-                  return (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.code} — {p.name} ({p.size}, {p.color}) • Stock: {st} pcs
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="out-courier">Courier *</Label>
+              <select
+                id="out-courier"
+                value={courierSelect}
+                onChange={(e) => setCourierSelect(e.target.value)}
+                className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                {COURIER_PRESETS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {exceedsStock && (
@@ -288,59 +422,15 @@ export function NewSaleDialog({
             </div>
           )}
 
-          {/* Courier & Tracking */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="out-courier">Courier / Delivery Method</Label>
-              <Select value={courierSelect} onValueChange={setCourierSelect}>
-                <SelectTrigger id="out-courier">
-                  <SelectValue placeholder="Select courier" />
-                </SelectTrigger>
-                <SelectContent>
-                  {COURIER_PRESETS.map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {c}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={CUSTOM_COURIER_VALUE}>Other (Custom)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="out-tracking">Tracking / Parcel ID (Optional)</Label>
+              <Label htmlFor="out-tracking">Order ID *</Label>
               <Input
                 id="out-tracking"
                 value={trackingNo}
                 onChange={(e) => setTrackingNo(e.target.value)}
-                placeholder="e.g., SF-88214"
-              />
-            </div>
-          </div>
-
-          {isCustomCourier && (
-            <div className="space-y-1.5">
-              <Label htmlFor="out-custom-courier">Custom Courier Name</Label>
-              <Input
-                id="out-custom-courier"
-                value={customCourier}
-                onChange={(e) => setCustomCourier(e.target.value)}
-                placeholder="Enter courier or transport service name..."
-                required
-              />
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="out-qty">Quantity Out (pcs)</Label>
-              <Input
-                id="out-qty"
-                type="number"
-                min="1"
-                step="1"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                placeholder="e.g., ORD-88214"
+                className="rounded-xl font-mono"
                 required
               />
             </div>
@@ -352,19 +442,22 @@ export function NewSaleDialog({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Delivery challan or remark..."
+                className="rounded-xl"
               />
             </div>
           </div>
 
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="rounded-full"
+            >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              className="bg-primary text-primary-foreground hover:bg-primary/90"
-            >
-              Record Stock Out (−{qtyNum} pcs)
+            <Button type="submit" className="rounded-full px-6">
+              Save Stock Out
             </Button>
           </DialogFooter>
         </form>
@@ -503,7 +596,6 @@ export function SalesPage() {
         s.invoiceNo,
         cust ? `${cust.name} (${cust.shopName})` : s.customerId,
         prod ? `${prod.code} - ${prod.name}` : s.productId,
-        prod ? `${prod.size} / ${prod.color}` : '',
         `-${s.quantity} pcs`,
         s.courier?.trim() || 'Direct Pickup',
         s.trackingNo ?? '—',
@@ -515,7 +607,6 @@ export function SalesPage() {
       rows.push([
         'TOTAL',
         `${items.length} dispatch(es)`,
-        '',
         '',
         '',
         `-${totalOut} pcs`,
@@ -534,11 +625,10 @@ export function SalesPage() {
         'Date',
         'Ref / Invoice No',
         'Customer',
-        'Product',
-        'Size / Color',
+        'Product (CN Number)',
         'Qty Out',
         'Courier',
-        'Tracking ID',
+        'Order ID',
         'Salesperson',
         'Note',
       ],
@@ -547,7 +637,7 @@ export function SalesPage() {
       summary: [
         { label: 'Total Stock Out', value: `-${totalOut} pcs` },
         { label: 'Total Dispatches', value: String(items.length) },
-        { label: 'Unique SKUs Moved', value: String(uniqueSkus) },
+        { label: 'Unique Products Moved', value: String(uniqueSkus) },
         { label: 'Active Customers', value: String(activeCustomers) },
       ],
       orientation: 'landscape',
@@ -596,7 +686,7 @@ export function SalesPage() {
             Stock Out (Deliveries)
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Track outgoing garment stock by customer, courier, SKU, and salesperson.
+            Track outgoing garment stock by customer, courier, CN number, and salesperson.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -653,7 +743,7 @@ export function SalesPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Unique SKUs Moved
+              Unique Products Moved
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground">
               <Boxes className="h-4 w-4" />
@@ -889,7 +979,7 @@ export function SalesPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search ref, customer, courier, tracking ID, SKU..."
+                  placeholder="Search order number, customer, courier, order ID, CN number..."
                   className="pl-9 rounded-xl text-xs sm:text-sm"
                 />
               </div>
@@ -941,9 +1031,9 @@ export function SalesPage() {
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Date</TableHead>
-                    <TableHead>Ref / Invoice No</TableHead>
+                    <TableHead>Order Number</TableHead>
                     <TableHead>Customer</TableHead>
-                    <TableHead>Product (Size / Color)</TableHead>
+                    <TableHead>Product (CN Number)</TableHead>
                     <TableHead className="text-right">Qty Out</TableHead>
                     <TableHead>Courier</TableHead>
                     <TableHead>Salesperson</TableHead>
@@ -985,7 +1075,7 @@ export function SalesPage() {
                             </div>
                             {product && (
                               <div className="text-xs text-muted-foreground">
-                                {product.code} • {product.size} / {product.color}
+                                {product.code} • {product.category}
                               </div>
                             )}
                           </TableCell>
@@ -1110,7 +1200,7 @@ export function SalesPage() {
                   </p>
                   {slipSale.trackingNo && (
                     <p className="text-muted-foreground">
-                      Tracking:{' '}
+                      Order ID:{' '}
                       <span className="font-mono font-medium text-foreground">
                         {slipSale.trackingNo}
                       </span>
@@ -1143,9 +1233,8 @@ export function SalesPage() {
                 <table className="w-full text-xs">
                   <thead className="bg-secondary/70 text-muted-foreground">
                     <tr>
-                      <th className="text-left p-2.5 font-medium">SKU</th>
+                      <th className="text-left p-2.5 font-medium">CN Number</th>
                       <th className="text-left p-2.5 font-medium">Product</th>
-                      <th className="text-left p-2.5 font-medium">Size / Color</th>
                       <th className="text-right p-2.5 font-medium">Qty Dispatched</th>
                     </tr>
                   </thead>
@@ -1156,9 +1245,6 @@ export function SalesPage() {
                       </td>
                       <td className="p-2.5 font-semibold text-foreground">
                         {slipProduct?.name ?? slipSale.productId}
-                      </td>
-                      <td className="p-2.5 text-muted-foreground">
-                        {slipProduct ? `${slipProduct.size} / ${slipProduct.color}` : '—'}
                       </td>
                       <td className="p-2.5 text-right tabular-nums font-bold text-foreground">
                         {slipSale.quantity} pcs

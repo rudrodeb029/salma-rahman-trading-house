@@ -62,8 +62,8 @@ export function createSeedState(): ErpState {
       },
       {
         id: 'p-gabar-pant-khk-32',
-        code: 'GP-KHK-32',
-        name: 'Gabardine Pant',
+        code: 'LP-KHK-32',
+        name: 'Local Pant',
         category: 'Pant',
         brand: 'Metro Twill',
         size: '32',
@@ -74,8 +74,8 @@ export function createSeedState(): ErpState {
       },
       {
         id: 'p-gabar-pant-chr-34',
-        code: 'GP-CHR-34',
-        name: 'Gabardine Pant',
+        code: 'LP-CHR-34',
+        name: 'Local Pant',
         category: 'Pant',
         brand: 'Metro Twill',
         size: '34',
@@ -111,7 +111,7 @@ export function createSeedState(): ErpState {
       {
         id: 'p-polo-mrn-m',
         code: 'PL-MRN-M',
-        name: 'Polo T-Shirt',
+        name: 'Polo',
         category: 'T-Shirt',
         brand: 'Bengal Knit',
         size: 'M',
@@ -123,7 +123,7 @@ export function createSeedState(): ErpState {
       {
         id: 'p-polo-blk-l',
         code: 'PL-BLK-L',
-        name: 'Polo T-Shirt',
+        name: 'Polo',
         category: 'T-Shirt',
         brand: 'Bengal Knit',
         size: 'L',

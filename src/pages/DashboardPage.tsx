@@ -255,19 +255,72 @@ export function DashboardPage({
     };
   }, [state.purchases, refDate]);
 
-  const stockBars = [
-    { label: "Opening", v: stockTotals.opening },
-    { label: "Stock In", v: stockTotals.stockIn },
-    { label: "Stock Out", v: stockTotals.stockOut },
-    { label: "Returned", v: stockTotals.customerReturns },
-    { label: "Damaged", v: stockTotals.damaged },
-    { label: "Low-stock SKUs", v: stockTotals.lowStockCount, lime: true },
-  ];
-  const stockBarMax = Math.max(
-    1,
-    stockTotals.opening,
-    stockTotals.stockIn,
-    stockTotals.stockOut,
+  const productStockMovement = useMemo(() => {
+    const byName = new Map<
+      string,
+      {
+        name: string;
+        opening: number;
+        currentStock: number;
+        stockIn: number;
+        stockOut: number;
+        returned: number;
+        damaged: number;
+        lowStockLimit: number;
+      }
+    >();
+
+    for (const product of state.products) {
+      const displayName = product.name.trim() || product.code;
+      const key = displayName.toLowerCase();
+      const summary = stockByProductId[product.id];
+      const opening = summary?.opening ?? product.openingStock;
+      const currentStock = summary?.currentStock ?? product.openingStock;
+      const stockIn = summary?.purchased ?? 0;
+      const stockOut = summary?.sold ?? 0;
+      const returned = summary?.salesReturned ?? 0;
+      const damaged = summary?.damaged ?? 0;
+
+      const existing = byName.get(key);
+      if (existing) {
+        existing.opening += opening;
+        existing.currentStock += currentStock;
+        existing.stockIn += stockIn;
+        existing.stockOut += stockOut;
+        existing.returned += returned;
+        existing.damaged += damaged;
+        existing.lowStockLimit += product.lowStockLimit;
+      } else {
+        byName.set(key, {
+          name: displayName,
+          opening,
+          currentStock,
+          stockIn,
+          stockOut,
+          returned,
+          damaged,
+          lowStockLimit: product.lowStockLimit,
+        });
+      }
+    }
+
+    return Array.from(byName.values())
+      .map((row) => ({
+        ...row,
+        isOut: row.currentStock <= 0,
+        isLow: row.currentStock <= row.lowStockLimit,
+      }))
+      .sort(
+        (a, b) =>
+          b.currentStock - a.currentStock ||
+          b.stockOut - a.stockOut ||
+          a.name.localeCompare(b.name),
+      );
+  }, [state.products, stockByProductId]);
+
+  const maxProductStock = useMemo(
+    () => Math.max(1, ...productStockMovement.map((p) => Math.max(0, p.currentStock))),
+    [productStockMovement],
   );
 
   const kpiCards = useMemo(() => {
@@ -278,7 +331,7 @@ export function DashboardPage({
       {
         label: "Current Stock",
         value: `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`,
-        delta: `${stockTotals.totalSkus} SKUs`,
+        delta: `${stockTotals.totalSkus} products`,
         positive: stockTotals.lowStockCount === 0,
       },
       {
@@ -312,7 +365,7 @@ export function DashboardPage({
     const rows: (string | number)[][] = [
       ["Period", period],
       ["Date Range", `${periodInfo.current.from ?? ""} to ${periodInfo.current.to ?? ""}`],
-      ["Total SKUs", stockTotals.totalSkus],
+      ["Total Products", stockTotals.totalSkus],
       ["Current Stock in Hand", `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`],
       ["Period Stock In", `${periodSummary.stockIn.toLocaleString("en-IN")} pcs`],
       ["Period Stock Out", `${periodSummary.stockOut.toLocaleString("en-IN")} pcs`],
@@ -320,8 +373,8 @@ export function DashboardPage({
       ["Period Supplier Returns", `${periodSummary.supplierReturns.toLocaleString("en-IN")} pcs`],
       ["Period Damaged / Lost", `${periodSummary.damaged.toLocaleString("en-IN")} pcs`],
       ["Period Net Movement", `${periodSummary.netMovement >= 0 ? "+" : ""}${periodSummary.netMovement.toLocaleString("en-IN")} pcs`],
-      ["Low-Stock SKUs", stockTotals.lowStockCount],
-      ["Out-of-Stock SKUs", stockTotals.outOfStockCount],
+      ["Low-Stock Products", stockTotals.lowStockCount],
+      ["Out-of-Stock Products", stockTotals.outOfStockCount],
     ];
 
     exportToPDF({
@@ -422,7 +475,7 @@ export function DashboardPage({
                     <div
                       key={p.productId}
                       className="flex h-full flex-col items-center justify-end"
-                      title={`${p.name} (${p.size}, ${p.color}) — ${p.netUnitsOut} pcs net out`}
+                      title={`${p.name} (${p.code}) — ${p.netUnitsOut} pcs net out`}
                     >
                       <span className="mb-1 text-[10px] tabular-nums text-muted-foreground sm:mb-1.5 sm:text-[11px]">
                         {p.netUnitsOut}
@@ -448,7 +501,7 @@ export function DashboardPage({
                 {topMoving.map((p, i) => (
                   <div key={p.productId} className="flex min-w-0 flex-col items-center gap-1">
                     <span
-                      title={`${p.name} (${p.size}, ${p.color})`}
+                      title={`${p.name} (${p.code})`}
                       className={`rounded-md px-1 py-0.5 text-[9px] font-semibold sm:px-1.5 sm:py-1 sm:text-[10px] ${
                         AVATAR_TONES[i % AVATAR_TONES.length]
                       }`}
@@ -497,7 +550,7 @@ export function DashboardPage({
 
       {/* Row 3: Stock movement, Weekly Stock Out, Monthly Stock In */}
       <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 lg:grid-cols-3">
-        {/* Stock bars */}
+        {/* Stock movement by product */}
         <section className="card-surface p-4 sm:p-6">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold tracking-tight sm:text-lg">Stock movement</h2>
@@ -508,29 +561,76 @@ export function DashboardPage({
               {stockTotals.currentStock.toLocaleString("en-IN")} in hand
             </button>
           </div>
-          <div className="mt-4 space-y-3 sm:mt-5 sm:space-y-3.5">
-            {stockBars.map((s, idx) => (
-              <div key={s.label}>
-                <div className="mb-1 flex justify-between text-xs sm:text-sm">
-                  <span>{s.label}</span>
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {s.v.toLocaleString("en-IN")}
-                  </span>
-                </div>
-                <div className="h-6 overflow-hidden rounded-lg bg-muted sm:h-6">
-                  <div
-                    className={`animate-bar-x h-full rounded-lg transition-all duration-700 ${
-                      s.lime ? "bar-lime" : "bar-dark"
-                    }`}
-                    style={{
-                      width: `${s.v === 0 ? 6 : Math.max((s.v / stockBarMax) * 100, 18)}%`,
-                      animationDelay: `${idx * 85}ms`,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+          {productStockMovement.length === 0 ? (
+            <div className="mt-4 flex h-40 flex-col items-center justify-center rounded-2xl bg-muted/60 p-4 text-center sm:mt-5">
+              <p className="text-sm font-medium">No products in stock</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Add products to track per-product stock movement.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-2.5 sm:mt-5 sm:space-y-3">
+              {productStockMovement.map((item, idx) => {
+                const movementParts = [
+                  `In +${item.stockIn.toLocaleString("en-IN")}`,
+                  `Out −${item.stockOut.toLocaleString("en-IN")}`,
+                ];
+                if (item.returned > 0) {
+                  movementParts.push(`Ret +${item.returned.toLocaleString("en-IN")}`);
+                }
+                if (item.damaged > 0) {
+                  movementParts.push(`Dmg −${item.damaged.toLocaleString("en-IN")}`);
+                }
+                const tooltip = [
+                  item.name,
+                  `Opening: ${item.opening.toLocaleString("en-IN")} pcs`,
+                  `Stock In: +${item.stockIn.toLocaleString("en-IN")} pcs`,
+                  `Stock Out: −${item.stockOut.toLocaleString("en-IN")} pcs`,
+                  `Returned: +${item.returned.toLocaleString("en-IN")} pcs`,
+                  `Damaged: −${item.damaged.toLocaleString("en-IN")} pcs`,
+                  `Current Stock: ${item.currentStock.toLocaleString("en-IN")} pcs`,
+                ].join(" · ");
+                const barWidth =
+                  item.currentStock <= 0
+                    ? 6
+                    : Math.min(100, Math.max((item.currentStock / maxProductStock) * 100, 12));
+
+                return (
+                  <div key={item.name} title={tooltip}>
+                    <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs sm:text-sm">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                        <span className="truncate font-medium">{item.name}</span>
+                        <span className="text-[11px] tabular-nums text-muted-foreground">
+                          {movementParts.join(" · ")}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 text-xs tabular-nums ${
+                          item.isOut || item.isLow
+                            ? "font-medium text-peach"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {item.currentStock.toLocaleString("en-IN")} pcs
+                        {item.isOut ? " · Out" : item.isLow ? " · Low" : ""}
+                      </span>
+                    </div>
+                    <div className="h-5 overflow-hidden rounded-lg bg-muted">
+                      <div
+                        className={`animate-bar-x h-full rounded-lg transition-all duration-700 ${
+                          item.isOut ? "bg-peach" : item.isLow ? "bar-lime" : "bar-dark"
+                        }`}
+                        style={{
+                          width: `${barWidth}%`,
+                          animationDelay: `${idx * 55}ms`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         <LineCard
@@ -581,7 +681,7 @@ export function DashboardPage({
               </div>
               <div className="min-w-0 pl-3">
                 <p className="truncate text-sm font-semibold tabular-nums sm:text-lg">
-                  {stockTotals.lowStockCount} SKUs
+                  {stockTotals.lowStockCount} items
                 </p>
                 <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
                   Below reorder limit

@@ -37,7 +37,7 @@ const PERMISSION_MATRIX: Array<{
 }> = [
   { capability: "Dashboard & Stock KPIs", owner: "Full", manager: "View", salesperson: "View" },
   { capability: "Notifications & Stock Alerts", owner: "Full", manager: "Full", salesperson: "Full" },
-  { capability: "Products Catalog (SKUs)", owner: "Full", manager: "Full", salesperson: "View" },
+  { capability: "Products Catalog (CN Numbers)", owner: "Full", manager: "Full", salesperson: "View" },
   { capability: "Stock Ledger & Damage Log", owner: "Full", manager: "Full", salesperson: "View" },
   { capability: "Stock Out (Dispatch)", owner: "Full", manager: "Full", salesperson: "Full" },
   { capability: "Stock In (Receiving)", owner: "Full", manager: "Full", salesperson: "No" },
@@ -177,7 +177,7 @@ export function SettingsPage() {
                 <img
                   src={logoDataUrl}
                   alt="Company logo preview"
-                  className="size-20 rounded-2xl object-cover shadow-md"
+                  className="size-20 object-contain"
                 />
                 <button
                   type="button"

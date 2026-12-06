@@ -584,7 +584,7 @@ export function SuppliersPage() {
                     <TableRow>
                       <TableHead>Date</TableHead>
                       <TableHead>Ref</TableHead>
-                      <TableHead>Product SKU</TableHead>
+                      <TableHead>Product (CN Number)</TableHead>
                       <TableHead className="text-right">Qty</TableHead>
                       <TableHead>Note</TableHead>
                     </TableRow>
@@ -611,7 +611,7 @@ export function SuppliersPage() {
                               {prod ? (
                                 <span>
                                   <span className="font-mono text-muted-foreground">{prod.code}</span>{' '}
-                                  — {prod.name} ({prod.size}, {prod.color})
+                                  — {prod.name}
                                 </span>
                               ) : (
                                 purchase.productId

@@ -264,8 +264,8 @@ describe('Pure Product & Stock Calculations', () => {
   });
 
   it('calcCourierSummary computes per-courier totals, date filtering, and (date, courier) breakdown', () => {
-    expect(COURIER_PRESETS).toContain('Steadfast');
-    expect(COURIER_PRESETS).toContain('Direct Pickup');
+    expect(COURIER_PRESETS).toContain('Sundarban');
+    expect(COURIER_PRESETS).toContain('Jononi');
 
     const state = createEmptyState();
     state.products = [
@@ -477,9 +477,9 @@ describe('Seed Data Integrity & RBAC', () => {
     for (const required of [
       'T-Shirt',
       'Export Pant',
-      'Gabardine Pant',
+      'Local Pant',
       'Shirt',
-      'Polo T-Shirt',
+      'Polo',
       'Brand Pant',
       'Drop Shoulder T-Shirt',
       'Denim Pant',

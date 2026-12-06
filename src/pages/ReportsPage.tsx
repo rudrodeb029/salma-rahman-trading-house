@@ -211,7 +211,7 @@ export function ReportsPage() {
       const entry = {
         productId,
         code: p?.code ?? productId,
-        name: p ? `${p.name} (${p.size})` : productId,
+        name: p ? p.name : productId,
         customerReturns: 0,
         supplierReturns: 0,
         damaged: 0,
@@ -316,7 +316,7 @@ export function ReportsPage() {
       filename: `stock-in-${selectedDate}`,
       title: `Stock In — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.stockInRows.length} receipt(s) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Ref / Bill", "Supplier", "Product (SKU)", "Quantity (pcs)", "Note"],
+      headers: ["Ref / Bill", "Supplier", "Product (CN Number)", "Quantity (pcs)", "Note"],
       rows: [
         ...(dailyData.stockInRows.length > 0
           ? dailyData.stockInRows.map((p) => [
@@ -346,7 +346,7 @@ export function ReportsPage() {
       filename: `stock-out-${selectedDate}`,
       title: `Stock Out — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.stockOutRows.length} dispatch(es) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Ref / Slip", "Customer", "Product (SKU)", "Courier", "Tracking ID", "Quantity (pcs)"],
+      headers: ["Ref / Slip", "Customer", "Product (CN Number)", "Courier", "Tracking ID", "Quantity (pcs)"],
       rows: [
         ...(dailyData.stockOutRows.length > 0
           ? dailyData.stockOutRows.map((s) => [
@@ -383,7 +383,7 @@ export function ReportsPage() {
       filename: `returns-${selectedDate}`,
       title: `Returns — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.returnRows.length} return entry(s) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Type", "Original Ref", "Product (SKU)", "Quantity (pcs)", "Reason"],
+      headers: ["Type", "Original Ref", "Product (CN Number)", "Quantity (pcs)", "Reason"],
       rows: [
         ...(dailyData.returnRows.length > 0
           ? dailyData.returnRows.map((r) => [
@@ -419,7 +419,7 @@ export function ReportsPage() {
       filename: `damaged-${selectedDate}`,
       title: `Damaged / Lost Stock — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.damageRows.length} damage entry(s) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Date", "Product (SKU)", "Quantity (pcs)", "Reason"],
+      headers: ["Date", "Product (CN Number)", "Quantity (pcs)", "Reason"],
       rows: [
         ...(dailyData.damageRows.length > 0
           ? dailyData.damageRows.map((d) => [
@@ -499,7 +499,7 @@ export function ReportsPage() {
       filename: `daily-totals-${day.date}`,
       title: `Daily Stock Totals — ${formatDate(day.date)}`,
       subtitle: "Complete per-section stock movement & closing balance in pcs",
-      headers: ["Section", "Ref", "Party", "Product (SKU)", "Qty", "Courier / Note"],
+      headers: ["Section", "Ref", "Party", "Product (CN Number)", "Qty", "Courier / Note"],
       rows,
       company: state.company,
       summary: [
@@ -559,7 +559,7 @@ export function ReportsPage() {
         filename: `daily-stock-movement-${selectedDate}`,
         title: `Daily Stock Movement — ${formatDate(selectedDate)}`,
         subtitle: "All stock in, stock out, returns, and damage quantities in pcs",
-        headers: ["Type", "Ref / Bill", "Party", "Product (SKU)", "Quantity", "Note / Reason"],
+        headers: ["Type", "Ref / Bill", "Party", "Product (CN Number)", "Quantity", "Note / Reason"],
         rows: rows.length > 0 ? rows : [["No activity", "—", "—", "—", "0 pcs", "—"]],
         company: state.company,
         summary: [
@@ -585,11 +585,11 @@ export function ReportsPage() {
       exportToPDF({
         filename: `stock-low-stock-report-${todayISO()}`,
         title: "Stock & Low Stock Report",
-        subtitle: `${stockReport.rows.length} SKU(s) • ${stockReport.totalUnits.toLocaleString("en-IN")} total pcs in hand`,
+        subtitle: `${stockReport.rows.length} product(s) • ${stockReport.totalUnits.toLocaleString("en-IN")} total pcs in hand`,
         headers: [
-          "SKU",
+          "CN Number",
           "Product",
-          "Variant",
+          "Category",
           "Opening",
           "Stock In",
           "Stock Out",
@@ -603,7 +603,7 @@ export function ReportsPage() {
         rows: stockReport.rows.map((r) => [
           r.product.code,
           r.product.name,
-          `${r.product.size} / ${r.product.color}`,
+          r.product.category,
           r.opening,
           r.purchased,
           r.sold,
@@ -616,10 +616,10 @@ export function ReportsPage() {
         ]),
         company: state.company,
         summary: [
-          { label: "Total SKUs", value: String(stockReport.rows.length) },
+          { label: "Total Products", value: String(stockReport.rows.length) },
           { label: "Units in Hand", value: `${stockReport.totalUnits.toLocaleString("en-IN")} pcs` },
           {
-            label: "Low Stock SKUs",
+            label: "Low Stock Products",
             value: String(stockReport.lowStockRows.length),
             tone: stockReport.lowStockRows.length > 0 ? "danger" : "success",
           },
@@ -637,11 +637,9 @@ export function ReportsPage() {
         subtitle: `Period: ${movingPeriod} • Ranked by net units dispatched (pcs)`,
         headers: [
           "Rank",
-          "SKU",
+          "CN Number",
           "Product",
           "Category",
-          "Size",
-          "Color",
           "Units Out",
           "Cust. Returns",
           "Net Units Out",
@@ -651,8 +649,6 @@ export function ReportsPage() {
           item.code,
           item.name,
           item.category,
-          item.size,
-          item.color,
           `${item.unitsOut} pcs`,
           `${item.unitsReturned} pcs`,
           `${item.netUnitsOut} pcs`,
@@ -675,7 +671,7 @@ export function ReportsPage() {
         filename: `courier-dispatch-report-${todayISO()}`,
         title: "Courier Dispatch Report",
         subtitle: `${rangeSubtitle} • ${courierLabel} • Pure piece quantities`,
-        headers: ["Date", "Courier", "Dispatches", "Products / SKUs", "Total Qty Going (pcs)"],
+        headers: ["Date", "Courier", "Dispatches", "Products / CNs", "Total Qty Going (pcs)"],
         rows:
           courierData.byDateAndCourier.length > 0
             ? courierData.byDateAndCourier.map((r) => [
@@ -710,8 +706,8 @@ export function ReportsPage() {
     exportToPDF({
       filename: `returns-damage-report-${todayISO()}`,
       title: "Returns & Damage Loss Report",
-      subtitle: "Summary of customer returns, supplier returns, and damaged pieces by SKU",
-      headers: ["SKU", "Product", "Customer Returns (pcs)", "Supplier Returns (pcs)", "Damaged (pcs)"],
+      subtitle: "Summary of customer returns, supplier returns, and damaged pieces by CN Number",
+      headers: ["CN Number", "Product", "Customer Returns (pcs)", "Supplier Returns (pcs)", "Damaged (pcs)"],
       rows: returnsDamageData.bySku.map((r) => [
         r.code,
         r.name,
@@ -1257,7 +1253,7 @@ export function ReportsPage() {
         <TabsContent value="stock-report" className="space-y-4 sm:space-y-5">
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Total SKUs</p>
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Total Products</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
                 {stockReport.rows.length}
               </p>
@@ -1269,13 +1265,13 @@ export function ReportsPage() {
               </p>
             </div>
             <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Low-Stock SKUs</p>
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Low-Stock Products</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums text-peach sm:mt-2 sm:text-2xl">
                 {stockReport.lowStockRows.length}
               </p>
             </div>
             <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Out-of-Stock SKUs</p>
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Out-of-Stock Products</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums text-destructive sm:mt-2 sm:text-2xl">
                 {stockReport.outOfStockCount}
               </p>
@@ -1299,9 +1295,7 @@ export function ReportsPage() {
                         {r.currentStock} left (min {r.product.lowStockLimit})
                       </span>
                     </div>
-                    <p className="mt-1 text-sm font-medium">
-                      {r.product.name} ({r.product.size}, {r.product.color})
-                    </p>
+                    <p className="mt-1 text-sm font-medium">{r.product.name}</p>
                     <p className="text-xs text-muted-foreground">
                       Suggested restock: +
                       {Math.max(20, r.product.lowStockLimit * 2 - r.currentStock)} {r.product.unit}s
@@ -1313,14 +1307,14 @@ export function ReportsPage() {
           )}
 
           <section className="card-surface overflow-hidden p-4 sm:p-6">
-            <h3 className="text-base font-semibold">Complete SKU Stock Ledger</h3>
+            <h3 className="text-base font-semibold">Complete Product Stock Ledger</h3>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-xs sm:text-sm">
                 <thead className="border-b text-[11px] uppercase text-muted-foreground">
                   <tr>
-                    <th className="py-2.5 pr-3">SKU</th>
+                    <th className="py-2.5 pr-3">CN Number</th>
                     <th className="py-2.5 px-2.5">Product</th>
-                    <th className="py-2.5 px-2.5">Variant</th>
+                    <th className="py-2.5 px-2.5">Category</th>
                     <th className="py-2.5 px-2 text-right">Opening</th>
                     <th className="py-2.5 px-2 text-right">In</th>
                     <th className="py-2.5 px-2 text-right">Out</th>
@@ -1338,7 +1332,7 @@ export function ReportsPage() {
                       <td className="py-2.5 pr-3 font-mono text-xs">{r.product.code}</td>
                       <td className="py-2.5 px-2.5 font-medium">{r.product.name}</td>
                       <td className="py-2.5 px-2.5 text-muted-foreground">
-                        {r.product.size} · {r.product.color}
+                        {r.product.category}
                       </td>
                       <td className="py-2.5 px-2 text-right">{r.opening}</td>
                       <td className="py-2.5 px-2 text-right text-success">+{r.purchased}</td>
@@ -1411,7 +1405,7 @@ export function ReportsPage() {
 
           <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.5fr_1fr]">
             <section className="card-surface overflow-hidden p-4 sm:p-6">
-              <h3 className="text-base font-semibold">SKU Movement Ranking</h3>
+              <h3 className="text-base font-semibold">Product Movement Ranking</h3>
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="border-b text-[11px] uppercase text-muted-foreground">
@@ -1430,9 +1424,7 @@ export function ReportsPage() {
                         <td className="py-2.5 pr-2 font-semibold text-muted-foreground">{i + 1}</td>
                         <td className="py-2.5 px-3">
                           <p className="font-medium">{item.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {item.code} · {item.size} · {item.color}
-                          </p>
+                          <p className="text-xs text-muted-foreground">{item.code}</p>
                         </td>
                         <td className="py-2.5 px-3">{item.category}</td>
                         <td className="py-2.5 px-3 text-right">{item.unitsOut} pcs</td>
@@ -1501,7 +1493,7 @@ export function ReportsPage() {
               </p>
             </div>
             <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Affected SKUs</p>
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Affected Products</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
                 {returnsDamageData.affectedSkus}
               </p>
@@ -1511,7 +1503,7 @@ export function ReportsPage() {
           <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
             {/* Recharts SKU Breakdown */}
             <section className="card-surface p-4 sm:p-6">
-              <h3 className="text-base font-semibold">Returns &amp; Damage by SKU (pcs)</h3>
+              <h3 className="text-base font-semibold">Returns &amp; Damage by CN Number (pcs)</h3>
               <div className="mt-4 h-56 w-full sm:h-72">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={returnsDamageData.bySku.slice(0, 8)}>
@@ -1545,7 +1537,7 @@ export function ReportsPage() {
 
             {/* SKU Summary Table */}
             <section className="card-surface overflow-hidden p-4 sm:p-6">
-              <h3 className="text-base font-semibold">SKU Returns &amp; Damage Summary</h3>
+              <h3 className="text-base font-semibold">Product Returns &amp; Damage Summary</h3>
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="border-b text-[11px] uppercase text-muted-foreground">
@@ -1749,7 +1741,7 @@ export function ReportsPage() {
                       <th className="py-2.5 pr-3">Date</th>
                       <th className="py-2.5 px-3">Courier</th>
                       <th className="py-2.5 px-3 text-right">Dispatches</th>
-                      <th className="py-2.5 px-3">Products / SKUs</th>
+                      <th className="py-2.5 px-3">Products / CNs</th>
                       <th className="py-2.5 pl-3 text-right">Total Qty Going (pcs)</th>
                     </tr>
                   </thead>

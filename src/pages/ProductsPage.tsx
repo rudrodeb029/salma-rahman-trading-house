@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   Edit2,
   Eye,
@@ -10,7 +12,6 @@ import {
   Package,
   Plus,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,73 +26,92 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { exportToPDF, todayISO } from '@/lib/format';
+import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
 import type { Product, ProductCategory, ProductUnit } from '@/types/erp';
 
 const CATEGORIES: ProductCategory[] = ['T-Shirt', 'Shirt', 'Pant'];
-const UNITS: ProductUnit[] = ['piece', 'dozen'];
+
+function formatUnitDisplay(): string {
+  return 'Piece (pcs)';
+}
+
+interface ProductPresetSubType {
+  name: string;
+  codePrefix: string;
+}
 
 interface ProductPreset {
   name: string;
   category: ProductCategory;
   codePrefix: string;
-  defaultSizes: string[];
+  subTypes?: ProductPresetSubType[];
 }
 
 const PDF_PRODUCT_PRESETS: ProductPreset[] = [
-  { name: 'T-Shirt', category: 'T-Shirt', codePrefix: 'TS', defaultSizes: ['S', 'M', 'L', 'XL'] },
-  { name: 'Export Pant', category: 'Pant', codePrefix: 'EP', defaultSizes: ['30', '32', '34', '36'] },
-  { name: 'Gabardine Pant', category: 'Pant', codePrefix: 'GP', defaultSizes: ['30', '32', '34', '36'] },
-  { name: 'Shirt', category: 'Shirt', codePrefix: 'SH', defaultSizes: ['M', 'L', 'XL', 'XXL'] },
-  { name: 'Polo T-Shirt', category: 'T-Shirt', codePrefix: 'PT', defaultSizes: ['M', 'L', 'XL', 'XXL'] },
-  { name: 'Brand Pant', category: 'Pant', codePrefix: 'BP', defaultSizes: ['30', '32', '34', '36'] },
-  { name: 'Drop Shoulder T-Shirt', category: 'T-Shirt', codePrefix: 'DS', defaultSizes: ['M', 'L', 'XL'] },
-  { name: 'Denim Pant', category: 'Pant', codePrefix: 'DP', defaultSizes: ['30', '32', '34', '36'] },
+  { name: 'T-Shirt', category: 'T-Shirt', codePrefix: 'TS' },
+  { name: 'Export Pant', category: 'Pant', codePrefix: 'EP' },
+  { name: 'Local Pant', category: 'Pant', codePrefix: 'LP' },
+  { name: 'Shirt', category: 'Shirt', codePrefix: 'SH' },
+  { name: 'Polo', category: 'T-Shirt', codePrefix: 'PL' },
+  { name: 'Brand Pant', category: 'Pant', codePrefix: 'BP' },
+  { name: 'Drop Shoulder T-Shirt', category: 'T-Shirt', codePrefix: 'DS' },
+  {
+    name: 'Denim Pant',
+    category: 'Pant',
+    codePrefix: 'DP',
+    subTypes: [
+      { name: 'Denim Pant', codePrefix: 'DP' },
+      { name: 'Premium Denim Pant', codePrefix: 'PDP' },
+      { name: 'Sarikapor Pant', codePrefix: 'SP' },
+    ],
+  },
 ];
 
-const QUICK_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '30', '32', '34', '36'];
+interface GarmentOption {
+  name: string;
+  category: ProductCategory;
+  codePrefix: string;
+  parentGroup?: string;
+}
+
+const ALL_GARMENT_OPTIONS: GarmentOption[] = PDF_PRODUCT_PRESETS.flatMap((preset) =>
+  preset.subTypes
+    ? preset.subTypes.map((sub) => ({
+        name: sub.name,
+        category: preset.category,
+        codePrefix: sub.codePrefix,
+        parentGroup: preset.name,
+      }))
+    : [
+        {
+          name: preset.name,
+          category: preset.category,
+          codePrefix: preset.codePrefix,
+        },
+      ],
+);
 
 interface ProductFormState {
+  date: string;
   code: string;
   name: string;
   category: ProductCategory;
-  brand: string;
-  size: string;
-  color: string;
   unit: ProductUnit;
   lowStockLimit: string;
   openingStock: string;
 }
 
 const EMPTY_FORM: ProductFormState = {
+  date: '',
   code: '',
   name: '',
   category: 'T-Shirt',
-  brand: 'Salma Knit',
-  size: 'L',
-  color: 'Black',
   unit: 'piece',
   lowStockLimit: '15',
   openingStock: '0',
 };
-
-function getColorDotClass(color: string): string {
-  const c = color.toLowerCase();
-  if (c.includes('black') || c.includes('charcoal')) return 'bg-neutral-900';
-  if (c.includes('white') || c.includes('ivory') || c.includes('cream'))
-    return 'bg-white border border-neutral-300';
-  if (c.includes('navy') || c.includes('indigo')) return 'bg-indigo-950';
-  if (c.includes('blue') || c.includes('sky')) return 'bg-sky-500';
-  if (c.includes('olive') || c.includes('green') || c.includes('sage')) return 'bg-emerald-700';
-  if (c.includes('khaki') || c.includes('beige') || c.includes('sand') || c.includes('stone'))
-    return 'bg-amber-200 border border-amber-300';
-  if (c.includes('red') || c.includes('maroon') || c.includes('burgundy')) return 'bg-rose-700';
-  if (c.includes('grey') || c.includes('gray') || c.includes('ash')) return 'bg-neutral-400';
-  if (c.includes('brown') || c.includes('coffee')) return 'bg-amber-800';
-  return 'bg-stone-400';
-}
 
 function getCategoryPillClass(category: ProductCategory): string {
   switch (category) {
@@ -118,6 +138,7 @@ export function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
 
@@ -150,10 +171,8 @@ export function ProductsPage() {
       return (
         p.code.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q) ||
-        p.color.toLowerCase().includes(q) ||
-        p.size.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q) ||
+        (p.date?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [state.products, stockByProductId, search, categoryFilter, lowStockOnly]);
@@ -167,49 +186,77 @@ export function ProductsPage() {
     setEditingProduct(null);
     setForm({
       ...EMPTY_FORM,
+      date: todayISO(),
       code: suggestNextCode('TS'),
     });
     setFormError(null);
+    setNameDropdownOpen(false);
     setDialogOpen(true);
   };
 
   const openEditDialog = (product: Product) => {
     setEditingProduct(product);
     setForm({
+      date: product.date || todayISO(),
       code: product.code,
       name: product.name,
       category: product.category,
-      brand: product.brand,
-      size: product.size,
-      color: product.color,
-      unit: product.unit,
+      unit: 'piece',
       lowStockLimit: String(product.lowStockLimit),
       openingStock: String(product.openingStock),
     });
     setFormError(null);
+    setNameDropdownOpen(false);
     setDialogOpen(true);
   };
 
-  const applyPreset = (preset: ProductPreset) => {
+  const filteredGarmentOptions = useMemo(() => {
+    const q = form.name.trim().toLowerCase();
+    if (!q) return ALL_GARMENT_OPTIONS;
+    const isExactMatch = ALL_GARMENT_OPTIONS.some((opt) => opt.name.toLowerCase() === q);
+    if (isExactMatch) return ALL_GARMENT_OPTIONS;
+    const matches = ALL_GARMENT_OPTIONS.filter(
+      (opt) =>
+        opt.name.toLowerCase().includes(q) ||
+        opt.category.toLowerCase().includes(q) ||
+        (opt.parentGroup?.toLowerCase().includes(q) ?? false),
+    );
+    return matches.length > 0 ? matches : ALL_GARMENT_OPTIONS;
+  }, [form.name]);
+
+  const selectGarmentOption = (option: GarmentOption) => {
     setForm((prev) => ({
       ...prev,
-      name: preset.name,
-      category: preset.category,
-      code: editingProduct ? prev.code : suggestNextCode(preset.codePrefix),
-      size: preset.defaultSizes[1] ?? prev.size,
+      name: option.name,
+      category: option.category,
+      code: editingProduct ? prev.code : suggestNextCode(option.codePrefix),
     }));
+    setNameDropdownOpen(false);
   };
+
+  const selectedProductStock = useMemo(() => {
+    const nameKey = form.name.trim().toLowerCase();
+    let productTotal = 0;
+    let categoryTotal = 0;
+    for (const p of state.products) {
+      const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+      if (p.category === form.category) {
+        categoryTotal += qty;
+      }
+      if (nameKey && p.name.toLowerCase() === nameKey) {
+        productTotal += qty;
+      }
+    }
+    return { productTotal, categoryTotal };
+  }, [state.products, stockByProductId, form.name, form.category]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const code = form.code.trim().toUpperCase();
     const name = form.name.trim();
-    const brand = form.brand.trim() || 'Salma House';
-    const size = form.size.trim().toUpperCase();
-    const color = form.color.trim();
 
-    if (!code || !name || !size || !color) {
-      setFormError('Code, product name, size, and color are required.');
+    if (!code || !name) {
+      setFormError('CN Number and product name are required.');
       return;
     }
 
@@ -217,7 +264,7 @@ export function ProductsPage() {
       (p) => p.code.toLowerCase() === code.toLowerCase() && p.id !== editingProduct?.id,
     );
     if (duplicateCode) {
-      setFormError(`SKU code "${code}" already exists. Use a unique code per size & color variant.`);
+      setFormError(`CN Number "${code}" already exists. Use a unique CN Number.`);
       return;
     }
 
@@ -230,28 +277,26 @@ export function ProductsPage() {
       !Number.isFinite(openingStock) ||
       openingStock < 0
     ) {
-      setFormError('Opening stock and low stock limit must be valid non-negative numbers.');
+      setFormError('Stock and low stock limit must be valid non-negative numbers.');
       return;
     }
 
     const payload: Omit<Product, 'id'> = {
+      date: form.date || todayISO(),
       code,
       name,
       category: form.category,
-      brand,
-      size,
-      color,
-      unit: form.unit,
+      unit: 'piece',
       lowStockLimit,
       openingStock,
     };
 
     if (editingProduct) {
       updateProduct(editingProduct.id, payload);
-      toast.success(`Updated SKU ${code} (${name} · ${size} / ${color})`);
+      toast.success(`Updated CN ${code} (${name})`);
     } else {
       addProduct(payload);
-      toast.success(`Added SKU ${code} (${name} · ${size} / ${color})`);
+      toast.success(`Added CN ${code} (${name})`);
     }
 
     setDialogOpen(false);
@@ -261,20 +306,18 @@ export function ProductsPage() {
   const confirmDelete = () => {
     if (!deleteTarget) return;
     deleteProduct(deleteTarget.id);
-    toast.success(`Deleted SKU ${deleteTarget.code} (${deleteTarget.name})`);
+    toast.success(`Deleted CN ${deleteTarget.code} (${deleteTarget.name})`);
     setDeleteTarget(null);
   };
 
   const handleExportPDF = () => {
     const headers = [
-      'Code',
+      'Date',
+      'CN Number',
       'Product',
-      'Brand',
-      'Category',
-      'Size',
-      'Color',
+      'Type',
       'Unit',
-      'Opening Stock',
+      'Stock',
       'Current Stock',
       'Low Limit',
       'Status',
@@ -286,13 +329,11 @@ export function ProductsPage() {
       const status =
         current <= 0 ? 'Out of Stock' : current <= p.lowStockLimit ? 'Low Stock' : 'Healthy';
       return [
+        p.date ? formatDate(p.date) : '—',
         p.code,
         p.name,
-        p.brand,
         p.category,
-        p.size,
-        p.color,
-        p.unit,
+        formatUnitDisplay(),
         p.openingStock,
         current,
         p.lowStockLimit,
@@ -302,19 +343,19 @@ export function ProductsPage() {
 
     exportToPDF({
       filename: `products-catalog-${todayISO()}`,
-      title: 'Products & SKU Stock Catalog',
-      subtitle: `${rows.length} garment SKU variant(s) • Each size & color tracked independently`,
+      title: 'Products & Stock Catalog',
+      subtitle: `${rows.length} garment product(s) tracked by CN Number`,
       headers,
       rows,
       company: state.company,
       summary: [
-        { label: 'Total SKUs', value: String(kpis.totalSkus) },
+        { label: 'Total Products', value: String(kpis.totalSkus) },
         {
           label: 'Total Stock On Hand',
           value: `${stockTotals.currentStock.toLocaleString('en-IN')} pcs`,
         },
         {
-          label: 'Low Stock SKUs',
+          label: 'Low Stock Products',
           value: String(stockTotals.lowStockCount),
           tone: stockTotals.lowStockCount > 0 ? 'danger' : 'success',
         },
@@ -326,7 +367,7 @@ export function ProductsPage() {
       ],
       orientation: 'landscape',
     });
-    toast.success(`Opened Products Catalog PDF (${rows.length} SKUs)`);
+    toast.success(`Opened Products Catalog PDF (${rows.length} products)`);
   };
 
   return (
@@ -335,10 +376,10 @@ export function ProductsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl lg:text-3xl">
-            Products &amp; SKU Variants
+            Products &amp; Stock Catalog
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Each size and color combination is tracked as an independent garment SKU.
+            Track each garment product by its CN number, category, and live stock.
           </p>
         </div>
 
@@ -357,7 +398,7 @@ export function ProductsPage() {
               className="h-9 rounded-full bg-primary px-4 text-xs text-primary-foreground hover:bg-primary/90 sm:px-5 sm:text-sm"
             >
               <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              Add Product SKU
+              Add Product
             </Button>
           )}
         </div>
@@ -369,7 +410,7 @@ export function ProductsPage() {
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 sm:mt-0" />
           <span>
             <strong className="font-semibold">View-only catalog mode:</strong> Salesperson access
-            displays garment SKUs and live stock availability. Catalog edits are restricted to
+            displays garment products and live stock availability. Catalog edits are restricted to
             Owner and Manager roles.
           </span>
         </div>
@@ -380,7 +421,7 @@ export function ProductsPage() {
         <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
-              Total SKUs
+              Total Products
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground sm:h-9 sm:w-9">
               <Package className="h-4 w-4" />
@@ -396,7 +437,7 @@ export function ProductsPage() {
         <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
-              Categories
+              Types
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground sm:h-9 sm:w-9">
               <Layers className="h-4 w-4" />
@@ -439,7 +480,7 @@ export function ProductsPage() {
         <div className="card-surface flex min-w-0 flex-col justify-between p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
-              Low Stock SKUs
+              Low Stock Products
             </span>
             <span
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${
@@ -471,7 +512,7 @@ export function ProductsPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search code, name, brand, color, size..."
+              placeholder="Search CN number, product name, type..."
               className="h-9 w-full rounded-full border-border bg-secondary/50 pl-10 pr-4 text-xs sm:h-10 sm:text-sm"
             />
           </div>
@@ -517,17 +558,17 @@ export function ProductsPage() {
           </div>
         </div>
 
-        {/* SKU Table */}
+        {/* Products Table */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse text-left text-xs sm:text-sm">
+          <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
-                <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Code</th>
-                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product &amp; Brand</th>
-                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Category</th>
-                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Size &amp; Color</th>
+                <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Date</th>
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5">CN Number</th>
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product</th>
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Type</th>
                 <th className="px-2.5 py-3 sm:px-3 sm:py-3.5">Unit</th>
-                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Opening Stock</th>
+                <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Stock</th>
                 <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Current Stock</th>
                 <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Low Limit</th>
                 <th className="px-3 py-3 sm:px-4 sm:py-3.5">Status</th>
@@ -542,7 +583,7 @@ export function ProductsPage() {
                     className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                   >
                     <Package className="mx-auto mb-2 h-8 w-8 opacity-40" />
-                    <p className="font-medium text-foreground">No matching product SKUs found</p>
+                    <p className="font-medium text-foreground">No matching products found</p>
                     <p className="mt-1 text-xs">
                       Try adjusting your search query or category filter.
                     </p>
@@ -557,16 +598,16 @@ export function ProductsPage() {
 
                   return (
                     <tr key={product.id} className="transition-colors hover:bg-secondary/35">
-                      <td className="px-3.5 py-2.5 align-middle sm:px-5 sm:py-3.5">
+                      <td className="whitespace-nowrap px-3.5 py-2.5 align-middle text-[11px] text-muted-foreground sm:px-5 sm:py-3.5 sm:text-xs">
+                        {product.date ? formatDate(product.date) : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <span className="inline-flex rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:py-1 sm:text-xs">
                           {product.code}
                         </span>
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <div className="font-medium text-foreground">{product.name}</div>
-                        <div className="text-[11px] text-muted-foreground sm:text-xs">
-                          {product.brand}
-                        </div>
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <span
@@ -577,24 +618,9 @@ export function ProductsPage() {
                           {product.category}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
-                        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-                          <span className="inline-flex items-center rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-semibold text-foreground sm:px-2 sm:text-xs">
-                            {product.size}
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-secondary/50 px-1.5 py-0.5 text-[11px] text-foreground sm:gap-1.5 sm:px-2 sm:text-xs">
-                            <span
-                              className={`h-2 w-2 rounded-full sm:h-2.5 sm:w-2.5 ${getColorDotClass(
-                                product.color,
-                              )}`}
-                            />
-                            {product.color}
-                          </span>
-                        </div>
-                      </td>
                       <td className="px-2.5 py-2.5 align-middle sm:px-3 sm:py-3.5">
-                        <span className="text-[11px] capitalize text-muted-foreground sm:text-xs">
-                          {product.unit}
+                        <span className="text-[11px] text-muted-foreground sm:text-xs">
+                          {formatUnitDisplay()}
                         </span>
                       </td>
                       <td className="px-3 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
@@ -669,7 +695,7 @@ export function ProductsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-secondary/20 px-3.5 py-2.5 text-[11px] text-muted-foreground sm:px-5 sm:py-3 sm:text-xs">
           <span>
             Showing <strong className="text-foreground">{filteredProducts.length}</strong> of{' '}
-            <strong className="text-foreground">{state.products.length}</strong> product SKUs
+            <strong className="text-foreground">{state.products.length}</strong> products
           </span>
           <span>Stock computed live from Stock In, Stock Out, Returns &amp; Damages</span>
         </div>
@@ -680,42 +706,14 @@ export function ProductsPage() {
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold sm:text-xl">
-              {editingProduct ? `Edit Product SKU (${editingProduct.code})` : 'Add New Product SKU'}
+              {editingProduct ? `Edit Product (${editingProduct.code})` : 'Add New Product'}
             </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm">
-              Define a garment variant with its own size, color, opening quantity, and low-stock
-              threshold.
+            <DialogDescription className="sr-only">
+              Add or edit a garment product.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSave} className="space-y-5">
-            {/* Quick Garment Presets */}
-            <div className="rounded-2xl border border-border/80 bg-secondary/40 p-3.5">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <Sparkles className="h-3.5 w-3.5 text-success" />
-                Quick Garment Presets
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PDF_PRODUCT_PRESETS.map((preset) => {
-                  const isSelected = form.name.toLowerCase() === preset.name.toLowerCase();
-                  return (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => applyPreset(preset)}
-                      className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        isSelected
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border bg-card text-foreground hover:bg-lime-soft'
-                      }`}
-                    >
-                      {preset.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
+          <form onSubmit={handleSave} className="space-y-4">
             {formError && (
               <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
                 {formError}
@@ -724,9 +722,9 @@ export function ProductsPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="sku-code">SKU Code *</Label>
+                <Label htmlFor="cn-number">CN Number *</Label>
                 <Input
-                  id="sku-code"
+                  id="cn-number"
                   value={form.code}
                   onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
                   placeholder="e.g. TS-017"
@@ -737,20 +735,107 @@ export function ProductsPage() {
 
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="sku-name">Product Name *</Label>
-                <Input
-                  id="sku-name"
-                  value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="e.g. Polo T-Shirt"
-                  className="rounded-xl"
-                  required
-                />
+                <div className="relative">
+                  <Input
+                    id="sku-name"
+                    value={form.name}
+                    onFocus={() => setNameDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setNameDropdownOpen(false), 150)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setNameDropdownOpen(false);
+                    }}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, name: e.target.value }));
+                      setNameDropdownOpen(true);
+                    }}
+                    placeholder="Select or type product name..."
+                    autoComplete="off"
+                    className="rounded-xl pr-9"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle product list"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setNameDropdownOpen((open) => !open)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        nameDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {nameDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg">
+                      {filteredGarmentOptions.map((option) => {
+                        const selected =
+                          form.name.trim().toLowerCase() === option.name.toLowerCase();
+                        return (
+                          <button
+                            key={option.name}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => selectGarmentOption(option)}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                              selected
+                                ? 'bg-primary text-primary-foreground'
+                                : 'text-foreground hover:bg-secondary'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <span className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span className="truncate font-medium">{option.name}</span>
+                              {option.parentGroup && option.name !== option.parentGroup && (
+                                <span
+                                  className={`text-[10px] ${
+                                    selected
+                                      ? 'text-primary-foreground/80'
+                                      : 'text-muted-foreground'
+                                  }`}
+                                >
+                                  ({option.parentGroup})
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                selected
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : 'bg-secondary text-muted-foreground'
+                              }`}
+                            >
+                              {option.category}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="sku-category">Category *</Label>
+                <Label htmlFor="product-date">Date *</Label>
+                <Input
+                  id="product-date"
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+                  className="rounded-xl"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="sku-category">Type *</Label>
                 <select
                   id="sku-category"
                   value={form.category}
@@ -768,78 +853,26 @@ export function ProductsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="sku-brand">Brand</Label>
-                <Input
-                  id="sku-brand"
-                  value={form.brand}
-                  onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
-                  placeholder="e.g. Salma Knit"
-                  className="rounded-xl"
-                />
-              </div>
-
-              <div className="space-y-1.5">
                 <Label htmlFor="sku-unit">Unit</Label>
-                <select
+                <Input
                   id="sku-unit"
-                  value={form.unit}
-                  onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value as ProductUnit }))}
-                  className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                >
-                  {UNITS.map((u) => (
-                    <option key={u} value={u}>
-                      {u === 'piece' ? 'Piece (pcs)' : 'Dozen (12 pcs)'}
-                    </option>
-                  ))}
-                </select>
+                  value="Piece (pcs)"
+                  readOnly
+                  className="rounded-xl bg-secondary/40 text-muted-foreground"
+                />
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="sku-size">Size *</Label>
-                <Input
-                  id="sku-size"
-                  value={form.size}
-                  onChange={(e) => setForm((f) => ({ ...f, size: e.target.value }))}
-                  placeholder="e.g. L or 32"
-                  className="rounded-xl"
-                  required
-                />
-                <div className="flex flex-wrap gap-1 pt-1">
-                  {QUICK_SIZES.map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => setForm((f) => ({ ...f, size: sz }))}
-                      className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                        form.size.toUpperCase() === sz
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      {sz}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label htmlFor="sku-opening">Stock *</Label>
+                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                    {form.name.trim()
+                      ? `${form.name.trim()} (${form.category}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
+                      : `${form.category}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
+                  </span>
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-color">Color *</Label>
-                <Input
-                  id="sku-color"
-                  value={form.color}
-                  onChange={(e) => setForm((f) => ({ ...f, color: e.target.value }))}
-                  placeholder="e.g. Navy Blue, Olive, Black"
-                  className="rounded-xl"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="sku-opening">Opening Stock (pieces) *</Label>
                 <Input
                   id="sku-opening"
                   type="number"
@@ -877,7 +910,7 @@ export function ProductsPage() {
                 Cancel
               </Button>
               <Button type="submit" className="rounded-full px-6">
-                {editingProduct ? 'Save Changes' : 'Create Product SKU'}
+                {editingProduct ? 'Save Changes' : 'Create Product'}
               </Button>
             </DialogFooter>
           </form>
@@ -889,15 +922,14 @@ export function ProductsPage() {
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-md sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold sm:text-lg">
-              Delete Product SKU?
+              Delete Product?
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
               Are you sure you want to remove{' '}
               <strong className="text-foreground">
-                {deleteTarget?.code} — {deleteTarget?.name} ({deleteTarget?.size} /{' '}
-                {deleteTarget?.color})
+                {deleteTarget?.code} — {deleteTarget?.name}
               </strong>
-              ? This action removes the SKU from the catalog.
+              ? This action removes the product from the catalog.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 pt-2">
@@ -915,7 +947,7 @@ export function ProductsPage() {
               onClick={confirmDelete}
               className="rounded-full"
             >
-              Delete SKU
+              Delete Product
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -3,6 +3,8 @@ import {
   Boxes,
   Building2,
   Calendar,
+  Check,
+  ChevronDown,
   ClipboardCheck,
   Download,
   PackagePlus,
@@ -14,8 +16,13 @@ import {
 import { toast } from 'sonner';
 import { useErp } from '@/store/erp-store';
 import { exportToPDF, formatDate, todayISO } from '@/lib/format';
+import {
+  ALL_GARMENT_OPTIONS,
+  PRODUCT_CATEGORIES,
+} from '@/lib/garment-presets';
+import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
-import type { Purchase } from '@/types/erp';
+import type { ProductCategory, Purchase } from '@/types/erp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -58,7 +65,7 @@ function generateNextBillNo(purchases: Purchase[]): string {
 }
 
 export function PurchasesPage() {
-  const { state, stockByProductId, addPurchase, deletePurchase } = useErp();
+  const { state, stockByProductId, addProduct, addPurchase, deletePurchase } = useErp();
   const canEdit = canMutate(state.currentRole, 'purchases');
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -71,24 +78,26 @@ export function PurchasesPage() {
     [state.parties],
   );
 
-  // Form state
+  // Form state (mirrors Add New Product card)
   const [date, setDate] = useState(todayISO());
-  const [billNo, setBillNo] = useState('');
-  const [supplierId, setSupplierId] = useState('');
-  const [productId, setProductId] = useState('');
-  const [quantity, setQuantity] = useState('10');
+  const [cnNumber, setCnNumber] = useState('');
+  const [productName, setProductName] = useState('');
+  const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
+  const [quantity, setQuantity] = useState('0');
   const [note, setNote] = useState('');
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
   useEffect(() => {
     if (dialogOpen) {
       setDate(todayISO());
-      setBillNo(generateNextBillNo(state.purchases));
-      setSupplierId(suppliers[0]?.id ?? '');
-      setProductId(state.products[0]?.id ?? '');
-      setQuantity('10');
+      setCnNumber('');
+      setProductName('');
+      setProductCategory('T-Shirt');
+      setQuantity('0');
       setNote('');
+      setNameDropdownOpen(false);
     }
-  }, [dialogOpen, suppliers, state.products, state.purchases]);
+  }, [dialogOpen]);
 
   const partyById = useMemo(() => {
     const map: Record<string, (typeof state.parties)[number]> = {};
@@ -156,31 +165,86 @@ export function PurchasesPage() {
 
   const qtyNum = Math.max(0, Number(quantity) || 0);
 
+  const filteredGarmentOptions = useMemo(() => {
+    const q = productName.trim().toLowerCase();
+    if (!q) return ALL_GARMENT_OPTIONS;
+    const isExactMatch = ALL_GARMENT_OPTIONS.some((opt) => opt.name.toLowerCase() === q);
+    if (isExactMatch) return ALL_GARMENT_OPTIONS;
+    const matches = ALL_GARMENT_OPTIONS.filter(
+      (opt) =>
+        opt.name.toLowerCase().includes(q) ||
+        opt.category.toLowerCase().includes(q) ||
+        (opt.parentGroup?.toLowerCase().includes(q) ?? false),
+    );
+    return matches.length > 0 ? matches : ALL_GARMENT_OPTIONS;
+  }, [productName]);
+
+  const selectedProductStock = useMemo(() => {
+    const nameKey = productName.trim().toLowerCase();
+    let productTotal = 0;
+    let categoryTotal = 0;
+    for (const p of state.products) {
+      const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+      if (p.category === productCategory) {
+        categoryTotal += qty;
+      }
+      if (nameKey && p.name.toLowerCase() === nameKey) {
+        productTotal += qty;
+      }
+    }
+    return { productTotal, categoryTotal };
+  }, [state.products, stockByProductId, productName, productCategory]);
+
+  const isDuplicateCn = useMemo(() => {
+    const trimmed = cnNumber.trim().toLowerCase();
+    if (!trimmed) return false;
+    return state.products.some((p) => p.code.toLowerCase() === trimmed);
+  }, [cnNumber, state.products]);
+
+  const selectGarmentOption = (option: GarmentOption) => {
+    setProductName(option.name);
+    setProductCategory(option.category);
+    setNameDropdownOpen(false);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supplierId) {
-      toast.error('Please select a supplier.');
+    const trimmedCode = cnNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
+
+    if (!trimmedCode || !trimmedName) {
+      toast.error('Please enter a new CN Number and Product Name.');
       return;
     }
-    if (!productId) {
-      toast.error('Please select a product SKU.');
+    if (isDuplicateCn) {
+      toast.error(`CN Number "${trimmedCode}" already exists. Please enter a new CN Number.`);
       return;
     }
     if (qtyNum <= 0) {
-      toast.error('Quantity must be greater than 0.');
+      toast.error('Stock quantity must be greater than 0.');
       return;
     }
 
+    const createdProd = addProduct({
+      date: date || todayISO(),
+      code: trimmedCode,
+      name: trimmedName,
+      category: productCategory,
+      unit: 'piece',
+      openingStock: 0,
+      lowStockLimit: 15,
+    });
+
     const created = addPurchase({
-      date,
-      billNo: billNo.trim() || generateNextBillNo(state.purchases),
-      supplierId,
-      productId,
+      date: date || todayISO(),
+      billNo: generateNextBillNo(state.purchases),
+      supplierId: suppliers[0]?.id ?? '',
+      productId: createdProd.id,
       quantity: qtyNum,
       note: note.trim() || undefined,
     });
 
-    toast.success(`Stock In ${created.billNo} recorded (+${created.quantity} pcs)`);
+    toast.success(`Stock In ${trimmedCode} recorded (+${created.quantity} pcs)`);
     setDialogOpen(false);
   };
 
@@ -199,13 +263,12 @@ export function PurchasesPage() {
         p.billNo,
         sup ? `${sup.name} (${sup.shopName})` : p.supplierId,
         prod ? `${prod.code} - ${prod.name}` : p.productId,
-        prod ? `${prod.size} / ${prod.color}` : '',
         `+${p.quantity} pcs`,
         p.note ?? '',
       ];
     });
     if (items.length > 0) {
-      rows.push(['TOTAL', `${items.length} receipt(s)`, '', '', '', `+${totalUnits} pcs`, '']);
+      rows.push(['TOTAL', `${items.length} receipt(s)`, '', '', `+${totalUnits} pcs`, '']);
     }
 
     exportToPDF({
@@ -216,8 +279,7 @@ export function PurchasesPage() {
         'Date',
         'Ref / Bill No',
         'Supplier',
-        'Product',
-        'Size / Color',
+        'Product (CN Number)',
         'Qty In',
         'Note',
       ],
@@ -226,7 +288,7 @@ export function PurchasesPage() {
       summary: [
         { label: 'Total Stock In', value: `+${totalUnits} pcs`, tone: 'success' },
         { label: 'Total Receipts', value: String(items.length) },
-        { label: 'Unique SKUs Restocked', value: String(uniqueSkus) },
+        { label: 'Unique Products Restocked', value: String(uniqueSkus) },
         { label: 'Active Suppliers', value: String(uniqueSuppliers) },
       ],
       orientation: 'landscape',
@@ -327,7 +389,7 @@ export function PurchasesPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Unique SKUs Restocked
+              Unique Products Restocked
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-foreground">
               <Boxes className="h-4 w-4" />
@@ -437,7 +499,7 @@ export function PurchasesPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ref, supplier, SKU, or note..."
+              placeholder="Search ref, supplier, CN number, or note..."
               className="pl-9 rounded-xl text-xs sm:text-sm"
             />
           </div>
@@ -491,7 +553,7 @@ export function PurchasesPage() {
                 <TableHead>Date</TableHead>
                 <TableHead>Ref / Bill No</TableHead>
                 <TableHead>Supplier</TableHead>
-                <TableHead>Product (Size / Color)</TableHead>
+                <TableHead>Product (CN Number)</TableHead>
                 <TableHead className="text-right">Qty In</TableHead>
                 <TableHead>Note</TableHead>
                 {canEdit && <TableHead className="text-right">Action</TableHead>}
@@ -533,7 +595,7 @@ export function PurchasesPage() {
                         </div>
                         {product && (
                           <div className="text-xs text-muted-foreground">
-                            {product.code} • {product.size} / {product.color}
+                            {product.code} • {product.category}
                           </div>
                         )}
                       </TableCell>
@@ -584,112 +646,210 @@ export function PurchasesPage() {
 
       {/* Add Stock In Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-lime text-foreground">
-                <PackagePlus className="h-4 w-4" />
-              </span>
-              Record Stock In
+            <DialogTitle className="text-lg font-semibold sm:text-xl">
+              Add Stock In
             </DialogTitle>
-            <DialogDescription>
-              Log incoming garment units received from a factory or supplier.
+            <DialogDescription className="sr-only">
+              Record incoming garment stock received from a supplier.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="in-date">Date</Label>
+                <Label htmlFor="in-cn">CN Number *</Label>
+                <Input
+                  id="in-cn"
+                  value={cnNumber}
+                  onChange={(e) => setCnNumber(e.target.value)}
+                  placeholder="Enter new CN number..."
+                  className={`rounded-xl font-mono uppercase ${
+                    isDuplicateCn ? 'border-destructive focus-visible:ring-destructive' : ''
+                  }`}
+                  required
+                />
+                {isDuplicateCn && (
+                  <p className="text-[11px] font-medium text-destructive">
+                    CN Number already exists — enter a new one.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="in-product-name">Product Name *</Label>
+                <div className="relative">
+                  <Input
+                    id="in-product-name"
+                    value={productName}
+                    onFocus={() => setNameDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setNameDropdownOpen(false), 150)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setNameDropdownOpen(false);
+                    }}
+                    onChange={(e) => {
+                      setProductName(e.target.value);
+                      setNameDropdownOpen(true);
+                    }}
+                    placeholder="Select or type product name..."
+                    autoComplete="off"
+                    className="rounded-xl pr-9"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle product list"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setNameDropdownOpen((open) => !open)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        nameDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {nameDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg">
+                      {filteredGarmentOptions.map((option) => {
+                        const selected =
+                          productName.trim().toLowerCase() === option.name.toLowerCase();
+                        return (
+                          <button
+                            key={option.name}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => selectGarmentOption(option)}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                              selected
+                                ? 'bg-primary text-primary-foreground'
+                                : 'text-foreground hover:bg-secondary'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <span className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span className="truncate font-medium">{option.name}</span>
+                              {option.parentGroup && option.name !== option.parentGroup && (
+                                <span
+                                  className={`text-[10px] ${
+                                    selected
+                                      ? 'text-primary-foreground/80'
+                                      : 'text-muted-foreground'
+                                  }`}
+                                >
+                                  ({option.parentGroup})
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                selected
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : 'bg-secondary text-muted-foreground'
+                              }`}
+                            >
+                              {option.category}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="in-date">Date *</Label>
                 <Input
                   id="in-date"
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
+                  className="rounded-xl"
                   required
                 />
               </div>
+
               <div className="space-y-1.5">
-                <Label htmlFor="in-bill">Ref / Bill No.</Label>
+                <Label htmlFor="in-type">Type *</Label>
+                <select
+                  id="in-type"
+                  value={productCategory}
+                  onChange={(e) => setProductCategory(e.target.value as ProductCategory)}
+                  className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                >
+                  {PRODUCT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="in-unit">Unit</Label>
                 <Input
-                  id="in-bill"
-                  value={billNo}
-                  onChange={(e) => setBillNo(e.target.value)}
-                  placeholder="IN-2026-001"
-                  required
+                  id="in-unit"
+                  value="Piece (pcs)"
+                  readOnly
+                  className="rounded-xl bg-secondary/40 text-muted-foreground"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="in-supplier">Supplier</Label>
-                <Select value={supplierId} onValueChange={setSupplierId}>
-                  <SelectTrigger id="in-supplier">
-                    <SelectValue placeholder="Select supplier" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {suppliers.map((sup) => (
-                      <SelectItem key={sup.id} value={sup.id}>
-                        {sup.name} ({sup.shopName})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="in-qty">Quantity In (pcs)</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label htmlFor="in-qty">Stock *</Label>
+                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                    {productName.trim()
+                      ? `${productName.trim()} (${productCategory}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
+                      : `${productCategory}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
+                  </span>
+                </div>
                 <Input
                   id="in-qty"
                   type="number"
-                  min="1"
+                  min={1}
                   step="1"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
+                  className="rounded-xl tabular-nums"
                   required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="in-note">Note (Optional)</Label>
+                <Input
+                  id="in-note"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Challan or remark..."
+                  className="rounded-xl"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="in-product">Product SKU</Label>
-              <Select value={productId} onValueChange={setProductId}>
-                <SelectTrigger id="in-product">
-                  <SelectValue placeholder="Select product SKU" />
-                </SelectTrigger>
-                <SelectContent>
-                  {state.products.map((p) => {
-                    const st = stockByProductId[p.id]?.currentStock ?? 0;
-                    return (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.code} — {p.name} ({p.size}, {p.color}) • Stock: {st} pcs
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="in-note">Note (Optional)</Label>
-              <Input
-                id="in-note"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Lot details, factory challan reference, or remark..."
-              />
-            </div>
-
-            <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+            <DialogFooter className="gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDialogOpen(false)}
+                className="rounded-full"
+              >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                className="bg-primary text-primary-foreground hover:bg-primary/90"
-              >
-                Save Stock In (+{qtyNum} pcs)
+              <Button type="submit" className="rounded-full px-6">
+                Save Stock In
               </Button>
             </DialogFooter>
           </form>

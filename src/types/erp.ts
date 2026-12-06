@@ -15,17 +15,11 @@ export type PageId =
 
 export type ProductCategory = 'Shirt' | 'Pant' | 'T-Shirt';
 
-export type ProductUnit = 'piece' | 'dozen';
+export type ProductUnit = 'piece' | 'dozen' | (string & {});
 
 export const COURIER_PRESETS = [
-  'Steadfast',
-  'Pathao',
-  'RedX',
-  'Sundarban Courier',
-  'SA Paribahan',
-  'Paperfly',
-  'eCourier',
-  'Direct Pickup',
+  'Sundarban',
+  'Jononi',
 ] as const;
 
 export interface CompanySetup {
@@ -39,12 +33,13 @@ export interface CompanySetup {
 
 export interface Product {
   id: string;
+  date?: string | undefined;
   code: string;
   name: string;
   category: ProductCategory;
-  brand: string;
-  size: string;
-  color: string;
+  brand?: string | undefined;
+  size?: string | undefined;
+  color?: string | undefined;
   unit: ProductUnit;
   lowStockLimit: number;
   openingStock: number;
@@ -168,8 +163,8 @@ export interface BestMovingProduct {
   code: string;
   name: string;
   category: ProductCategory;
-  size: string;
-  color: string;
+  size?: string | undefined;
+  color?: string | undefined;
   unitsOut: number;
   unitsReturned: number;
   netUnitsOut: number;

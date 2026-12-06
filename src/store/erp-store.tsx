@@ -72,9 +72,19 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ErpState>;
         if (parsed && typeof parsed === 'object' && parsed.company && Array.isArray(parsed.products)) {
+          const migratedProducts = parsed.products.map((p) => {
+            const name =
+              p.name === 'Gabardine Pant'
+                ? 'Local Pant'
+                : p.name === 'Polo T-Shirt'
+                  ? 'Polo'
+                  : p.name;
+            return { ...p, name, unit: 'piece' as const };
+          });
           setState({
             ...createSeedState(),
             ...parsed,
+            products: migratedProducts,
           });
         }
       }

@@ -5,11 +5,12 @@ import {
   ArrowUpRight,
   Boxes,
   CalendarDays,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   Flame,
   PackageCheck,
-  Plus,
   RotateCcw,
   Search,
   Trash2,
@@ -28,11 +29,15 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { exportToPDF, formatDate, todayISO } from '@/lib/format';
+import {
+  ALL_GARMENT_OPTIONS,
+  PRODUCT_CATEGORIES,
+} from '@/lib/garment-presets';
+import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
 import type { Product, ProductCategory } from '@/types/erp';
 
-const CATEGORIES: ProductCategory[] = ['T-Shirt', 'Shirt', 'Pant'];
 type StockStatusFilter = 'All' | 'Low Stock' | 'Healthy';
 type ActiveTab = 'ledger' | 'damages';
 
@@ -43,15 +48,8 @@ const DAMAGE_REASON_PRESETS = [
   'Transit / packaging damage',
 ];
 
-interface DamageFormState {
-  date: string;
-  productId: string;
-  quantity: string;
-  reason: string;
-}
-
 export function StockPage() {
-  const { state, stockByProductId, addDamage, deleteDamage } = useErp();
+  const { state, stockByProductId, addProduct, addDamage, deleteDamage } = useErp();
 
   const canRecordDamage = canMutate(state.currentRole, 'stock');
 
@@ -62,16 +60,13 @@ export function StockPage() {
   const [damageDateFilter, setDamageDateFilter] = useState('');
 
   const [damageDialogOpen, setDamageDialogOpen] = useState(false);
-  const [damageForm, setDamageForm] = useState<DamageFormState>(() => {
-    const first = state.products[0];
-    return {
-      date: todayISO(),
-      productId: first?.id ?? '',
-      quantity: '1',
-      reason: '',
-    };
-  });
-  const [damageError, setDamageError] = useState<string | null>(null);
+  const [cnNumber, setCnNumber] = useState('');
+  const [productName, setProductName] = useState('');
+  const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
+  const [damageDate, setDamageDate] = useState(todayISO());
+  const [damageQty, setDamageQty] = useState('1');
+  const [damageReason, setDamageReason] = useState('');
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
   const productsById = useMemo(() => {
     const map: Record<string, Product> = {};
@@ -154,9 +149,7 @@ export function StockPage() {
       return (
         p.code.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q) ||
-        p.size.toLowerCase().includes(q) ||
-        p.color.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q)
       );
     });
   }, [ledgerRows, search, categoryFilter, statusFilter]);
@@ -221,45 +214,149 @@ export function StockPage() {
     [filteredDamages],
   );
 
+  const filteredGarmentOptions = useMemo(() => {
+    const q = productName.trim().toLowerCase();
+    if (!q) return ALL_GARMENT_OPTIONS;
+    const isExactMatch = ALL_GARMENT_OPTIONS.some((opt) => opt.name.toLowerCase() === q);
+    if (isExactMatch) return ALL_GARMENT_OPTIONS;
+    const matches = ALL_GARMENT_OPTIONS.filter(
+      (opt) =>
+        opt.name.toLowerCase().includes(q) ||
+        opt.category.toLowerCase().includes(q) ||
+        (opt.parentGroup?.toLowerCase().includes(q) ?? false),
+    );
+    return matches.length > 0 ? matches : ALL_GARMENT_OPTIONS;
+  }, [productName]);
+
+  const matchedCnProduct = useMemo(() => {
+    const trimmed = cnNumber.trim().toLowerCase();
+    if (!trimmed) return undefined;
+    return state.products.find((p) => p.code.toLowerCase() === trimmed);
+  }, [cnNumber, state.products]);
+
+  const selectedProductStock = useMemo(() => {
+    const nameKey = productName.trim().toLowerCase();
+    let productTotal = 0;
+    let categoryTotal = 0;
+    let bestProduct: Product | undefined;
+    let bestStock = -1;
+
+    for (const p of state.products) {
+      const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+      if (p.category === productCategory) {
+        categoryTotal += qty;
+      }
+      if (nameKey && p.name.toLowerCase() === nameKey) {
+        productTotal += qty;
+        if (qty > bestStock) {
+          bestStock = qty;
+          bestProduct = p;
+        }
+      }
+    }
+
+    const cnStock = matchedCnProduct
+      ? (stockByProductId[matchedCnProduct.id]?.currentStock ?? matchedCnProduct.openingStock)
+      : undefined;
+
+    return { productTotal, categoryTotal, bestProduct, cnStock };
+  }, [state.products, stockByProductId, productName, productCategory, matchedCnProduct]);
+
+  const damageQtyNum = Math.max(0, Number(damageQty) || 0);
+  const availableStock = matchedCnProduct
+    ? (selectedProductStock.cnStock ?? 0)
+    : productName.trim()
+      ? selectedProductStock.productTotal
+      : selectedProductStock.categoryTotal;
+  const exceedsStock =
+    (Boolean(matchedCnProduct) || productName.trim().length > 0) && damageQtyNum > availableStock;
+
+  const handleCnNumberChange = (value: string) => {
+    setCnNumber(value);
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed) {
+      const match = state.products.find((p) => p.code.toLowerCase() === trimmed);
+      if (match) {
+        setProductName(match.name);
+        setProductCategory(match.category);
+      }
+    }
+  };
+
+  const selectGarmentOption = (option: GarmentOption) => {
+    setProductName(option.name);
+    setProductCategory(option.category);
+    if (matchedCnProduct && matchedCnProduct.name.toLowerCase() !== option.name.toLowerCase()) {
+      setCnNumber('');
+    }
+    setNameDropdownOpen(false);
+  };
+
   const openDamageModal = () => {
-    const first = state.products[0];
-    setDamageForm({
-      date: todayISO(),
-      productId: first?.id ?? '',
-      quantity: '1',
-      reason: '',
-    });
-    setDamageError(null);
+    setCnNumber('');
+    setProductName('');
+    setProductCategory('T-Shirt');
+    setDamageDate(todayISO());
+    setDamageQty('1');
+    setDamageReason('');
+    setNameDropdownOpen(false);
     setDamageDialogOpen(true);
   };
 
   const handleRecordDamage = (e: React.FormEvent) => {
     e.preventDefault();
-    const product = productsById[damageForm.productId];
-    if (!product) {
-      setDamageError('Please select a product SKU.');
-      return;
-    }
-    const quantity = Number(damageForm.quantity);
-    const reason = damageForm.reason.trim();
+    const trimmedCn = cnNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
+    const trimmedReason = damageReason.trim();
 
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      setDamageError('Damaged / lost quantity must be greater than 0.');
+    if (!trimmedName) {
+      toast.error('Please select or enter a Product Name.');
       return;
     }
-    if (!reason) {
-      setDamageError('Please provide a reason for the damage or loss.');
+    if (!Number.isFinite(damageQtyNum) || damageQtyNum <= 0) {
+      toast.error('Damaged / lost quantity must be greater than 0.');
       return;
+    }
+    if (!trimmedReason) {
+      toast.error('Please provide a reason for the damage or loss.');
+      return;
+    }
+
+    let targetProduct = matchedCnProduct ?? selectedProductStock.bestProduct;
+    if (!targetProduct) {
+      const matchedOption = ALL_GARMENT_OPTIONS.find(
+        (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const prefix = matchedOption?.codePrefix ?? 'DMG';
+      const existingCodes = new Set(state.products.map((p) => p.code.toUpperCase()));
+      let seq = state.products.length + 1;
+      let fallbackCode = `${prefix}-${String(seq).padStart(3, '0')}`;
+      while (existingCodes.has(fallbackCode.toUpperCase())) {
+        seq += 1;
+        fallbackCode = `${prefix}-${String(seq).padStart(3, '0')}`;
+      }
+
+      targetProduct = addProduct({
+        date: damageDate || todayISO(),
+        code: trimmedCn || fallbackCode,
+        name: trimmedName,
+        category: productCategory,
+        unit: 'piece',
+        openingStock: 0,
+        lowStockLimit: 15,
+      });
     }
 
     addDamage({
-      date: damageForm.date || todayISO(),
-      productId: product.id,
-      quantity,
-      reason,
+      date: damageDate || todayISO(),
+      productId: targetProduct.id,
+      quantity: damageQtyNum,
+      reason: trimmedReason,
     });
 
-    toast.success(`Recorded ${quantity} damaged/lost pcs of ${product.code} (${product.name})`);
+    toast.success(
+      `Recorded ${damageQtyNum} damaged/lost pcs of ${targetProduct.code} (${targetProduct.name})`,
+    );
     setDamageDialogOpen(false);
   };
 
@@ -270,11 +367,9 @@ export function StockPage() {
 
   const handleExportPDF = () => {
     const headers = [
-      'Code',
+      'CN Number',
       'Product',
-      'Category',
-      'Size',
-      'Color',
+      'Type',
       'Opening',
       'Stock In (+)',
       'Stock Out (-)',
@@ -289,8 +384,6 @@ export function StockPage() {
       r.product.code,
       r.product.name,
       r.product.category,
-      r.product.size,
-      r.product.color,
       r.opening,
       r.purchased,
       r.sold,
@@ -305,9 +398,7 @@ export function StockPage() {
     if (filteredRows.length > 0) {
       rows.push([
         'TOTAL',
-        `${filteredRows.length} SKUs`,
-        '',
-        '',
+        `${filteredRows.length} products`,
         '',
         filteredTotals.opening,
         filteredTotals.purchased,
@@ -345,7 +436,7 @@ export function StockPage() {
       ],
       orientation: 'landscape',
     });
-    toast.success(`Opened Stock Ledger PDF (${filteredRows.length} SKUs)`);
+    toast.success(`Opened Stock Ledger PDF (${filteredRows.length} products)`);
   };
 
   const handleExportDamagePDF = (targetDate?: string) => {
@@ -357,9 +448,9 @@ export function StockPage() {
 
     const headers = [
       'Date',
-      'SKU Code',
+      'CN Number',
       'Product',
-      'Size / Color',
+      'Type',
       'Damaged / Lost Qty',
       'Reason',
     ];
@@ -368,8 +459,8 @@ export function StockPage() {
       return [
         formatDate(entry.date),
         product?.code ?? '—',
-        product?.name ?? 'Removed SKU',
-        product ? `${product.size} / ${product.color}` : '—',
+        product?.name ?? 'Removed Product',
+        product?.category ?? '—',
         `-${entry.quantity} pcs`,
         entry.reason,
       ];
@@ -426,8 +517,8 @@ export function StockPage() {
             Stock &amp; Damage Ledger
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Real-time SKU quantities reconciled across opening stock, stock in, stock out, returns,
-            and damaged pieces.
+            Real-time garment stock quantities reconciled across opening stock, stock in, stock out,
+            returns, and damaged pieces.
           </p>
         </div>
 
@@ -660,13 +751,13 @@ export function StockPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search SKU code, product, size, color..."
+                  placeholder="Search CN number, product, or type..."
                   className="h-9 w-full rounded-full border-border bg-secondary/50 pl-10 pr-4 text-xs sm:h-10 sm:text-sm"
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {(['All', ...CATEGORIES] as const).map((cat) => (
+                {(['All', ...PRODUCT_CATEGORIES] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -712,7 +803,7 @@ export function StockPage() {
             <table className="w-full min-w-[880px] border-collapse text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
-                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Product SKU</th>
+                  <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Product (CN Number)</th>
                   <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Opening</th>
                   <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">
                     Stock In (+)
@@ -744,7 +835,7 @@ export function StockPage() {
                         No stock records match your filter
                       </p>
                       <p className="mt-1 text-xs">
-                        Clear the search or status filter to view all SKUs.
+                        Clear the search or status filter to view all products.
                       </p>
                     </td>
                   </tr>
@@ -775,7 +866,7 @@ export function StockPage() {
                                 {row.product.name}
                               </div>
                               <div className="text-[11px] text-muted-foreground sm:text-xs">
-                                {row.product.size} · {row.product.color} · {row.product.category}
+                                {row.product.category}
                               </div>
                             </div>
                           </div>
@@ -849,7 +940,7 @@ export function StockPage() {
                 <tfoot>
                   <tr className="border-t-2 border-border bg-secondary/40 text-[11px] font-semibold text-foreground sm:text-xs">
                     <td className="px-3.5 py-3 sm:px-5 sm:py-3.5">
-                      Total ({filteredRows.length} SKUs)
+                      Total ({filteredRows.length} products)
                     </td>
                     <td className="px-2.5 py-3 text-right tabular-nums sm:px-3 sm:py-3.5">
                       {filteredTotals.opening}
@@ -969,7 +1060,7 @@ export function StockPage() {
                 <thead>
                   <tr className="border-b border-border/70 bg-secondary/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
                     <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Date</th>
-                    <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product SKU</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-3.5">Product (CN Number)</th>
                     <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Damaged / Lost Qty</th>
                     <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Reason</th>
                     {canRecordDamage && (
@@ -993,7 +1084,7 @@ export function StockPage() {
                         <p className="mt-1 text-xs">
                           {damageDateFilter
                             ? 'Clear the date filter to view all recorded damage entries.'
-                            : 'Damaged pieces logged here automatically deduct from current SKU stock.'}
+                            : 'Damaged pieces logged here automatically deduct from current product stock.'}
                         </p>
                       </td>
                     </tr>
@@ -1014,12 +1105,12 @@ export function StockPage() {
                                 <div>
                                   <div className="font-medium text-foreground">{product.name}</div>
                                   <div className="text-[11px] text-muted-foreground sm:text-xs">
-                                    {product.size} · {product.color}
+                                    {product.category}
                                   </div>
                                 </div>
                               </div>
                             ) : (
-                              <span className="text-xs text-muted-foreground">Removed SKU</span>
+                              <span className="text-xs text-muted-foreground">Removed Product</span>
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right align-middle font-semibold whitespace-nowrap tabular-nums text-peach sm:px-4 sm:py-3.5">
@@ -1036,7 +1127,7 @@ export function StockPage() {
                                 onClick={() =>
                                   handleDeleteDamage(
                                     entry.id,
-                                    product?.code ?? 'SKU',
+                                    product?.code ?? 'CN',
                                     entry.quantity,
                                   )
                                 }
@@ -1080,101 +1171,241 @@ export function StockPage() {
 
       {/* Record Damage / Loss Modal */}
       <Dialog open={damageDialogOpen} onOpenChange={setDamageDialogOpen}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-lg sm:p-6">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-peach-soft text-peach">
-                <Flame className="h-4 w-4" />
-              </span>
+            <DialogTitle className="text-lg font-semibold sm:text-xl">
               Record Damage / Loss
             </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm">
-              Log damaged or lost garment pieces. Stock quantity is deducted immediately from the
-              selected SKU.
+            <DialogDescription className="sr-only">
+              Log damaged or lost garment pieces deducted from current stock.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleRecordDamage} className="space-y-4">
-            {damageError && (
-              <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
-                {damageError}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="dmg-cn">CN Number (Optional)</Label>
+                <Input
+                  id="dmg-cn"
+                  list="dmg-cn-list"
+                  value={cnNumber}
+                  onChange={(e) => handleCnNumberChange(e.target.value)}
+                  placeholder="Optional CN number..."
+                  autoComplete="off"
+                  className="rounded-xl font-mono uppercase"
+                />
+                <datalist id="dmg-cn-list">
+                  {state.products.map((p) => (
+                    <option key={p.id} value={p.code}>
+                      {p.name} ({p.category})
+                    </option>
+                  ))}
+                </datalist>
               </div>
-            )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="dmg-product-name">Product Name *</Label>
+                <div className="relative">
+                  <Input
+                    id="dmg-product-name"
+                    value={productName}
+                    onFocus={() => setNameDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setNameDropdownOpen(false), 150)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setNameDropdownOpen(false);
+                    }}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setProductName(nextName);
+                      if (
+                        matchedCnProduct &&
+                        matchedCnProduct.name.toLowerCase() !== nextName.trim().toLowerCase()
+                      ) {
+                        setCnNumber('');
+                      }
+                      setNameDropdownOpen(true);
+                    }}
+                    placeholder="Select or type product name..."
+                    autoComplete="off"
+                    className="rounded-xl pr-9"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle product list"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setNameDropdownOpen((open) => !open)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        nameDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {nameDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg">
+                      {filteredGarmentOptions.map((option) => {
+                        const selected =
+                          productName.trim().toLowerCase() === option.name.toLowerCase();
+                        return (
+                          <button
+                            key={option.name}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => selectGarmentOption(option)}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                              selected
+                                ? 'bg-primary text-primary-foreground'
+                                : 'text-foreground hover:bg-secondary'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <span className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span className="truncate font-medium">{option.name}</span>
+                              {option.parentGroup && option.name !== option.parentGroup && (
+                                <span
+                                  className={`text-[10px] ${
+                                    selected
+                                      ? 'text-primary-foreground/80'
+                                      : 'text-muted-foreground'
+                                  }`}
+                                >
+                                  ({option.parentGroup})
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                selected
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : 'bg-secondary text-muted-foreground'
+                              }`}
+                            >
+                              {option.category}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
                 <Label htmlFor="dmg-date">Date *</Label>
                 <Input
                   id="dmg-date"
                   type="date"
-                  value={damageForm.date}
-                  onChange={(e) => setDamageForm((f) => ({ ...f, date: e.target.value }))}
+                  value={damageDate}
+                  onChange={(e) => setDamageDate(e.target.value)}
                   className="rounded-xl"
                   required
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="dmg-qty">Damaged / Lost Qty (pcs) *</Label>
+                <Label htmlFor="dmg-type">Type *</Label>
+                <select
+                  id="dmg-type"
+                  value={productCategory}
+                  onChange={(e) => setProductCategory(e.target.value as ProductCategory)}
+                  className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                >
+                  {PRODUCT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="dmg-unit">Unit</Label>
+                <Input
+                  id="dmg-unit"
+                  value="Piece (pcs)"
+                  readOnly
+                  className="rounded-xl bg-secondary/40 text-muted-foreground"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label htmlFor="dmg-qty">Damaged Qty *</Label>
+                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                    {matchedCnProduct
+                      ? `${matchedCnProduct.name} (${matchedCnProduct.category}): ${availableStock.toLocaleString('en-IN')} pcs`
+                      : productName.trim()
+                        ? `${productName.trim()} (${productCategory}): ${availableStock.toLocaleString('en-IN')} pcs`
+                        : `${productCategory}: ${availableStock.toLocaleString('en-IN')} pcs`}
+                  </span>
+                </div>
                 <Input
                   id="dmg-qty"
                   type="number"
                   min={1}
                   step="1"
-                  value={damageForm.quantity}
-                  onChange={(e) => setDamageForm((f) => ({ ...f, quantity: e.target.value }))}
+                  value={damageQty}
+                  onChange={(e) => setDamageQty(e.target.value)}
                   className="rounded-xl tabular-nums"
                   required
                 />
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="dmg-product">Product SKU *</Label>
-              <select
-                id="dmg-product"
-                value={damageForm.productId}
-                onChange={(e) => setDamageForm((f) => ({ ...f, productId: e.target.value }))}
-                className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                required
-              >
-                <option value="" disabled>
-                  Select a product SKU...
-                </option>
-                {state.products.map((p) => {
-                  const stock = stockByProductId[p.id]?.currentStock ?? p.openingStock;
-                  return (
-                    <option key={p.id} value={p.id}>
-                      {p.code} — {p.name} ({p.size} / {p.color}) · Stock: {stock}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="dmg-reason">Reason *</Label>
-              <Input
-                id="dmg-reason"
-                value={damageForm.reason}
-                onChange={(e) => setDamageForm((f) => ({ ...f, reason: e.target.value }))}
-                placeholder="Describe what caused the damage or loss..."
-                className="rounded-xl"
-                required
-              />
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {DAMAGE_REASON_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setDamageForm((f) => ({ ...f, reason: preset }))}
-                    className="cursor-pointer rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                  >
-                    {preset}
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <Label htmlFor="dmg-reason">Reason *</Label>
+                <Input
+                  id="dmg-reason"
+                  value={damageReason}
+                  onChange={(e) => setDamageReason(e.target.value)}
+                  placeholder="Describe what caused the damage or loss..."
+                  className="rounded-xl"
+                  required
+                />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {DAMAGE_REASON_PRESETS.map((preset) => {
+                    const active = damageReason.trim() === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDamageReason(preset)}
+                        className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
+
+            {exceedsStock && (
+              <div className="flex items-start gap-2.5 rounded-2xl bg-peach-soft px-3.5 py-2.5 text-xs text-peach">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <p className="font-semibold">Damaged quantity exceeds current stock!</p>
+                  <p className="opacity-90">
+                    Entered {damageQtyNum} pcs, but only {availableStock} pcs available in
+                    inventory. You can still proceed if stock is being reconciled.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <DialogFooter className="gap-2 pt-2">
               <Button
@@ -1186,7 +1417,6 @@ export function StockPage() {
                 Cancel
               </Button>
               <Button type="submit" className="rounded-full px-6">
-                <Plus className="h-4 w-4" />
                 Save Damage / Loss
               </Button>
             </DialogFooter>
