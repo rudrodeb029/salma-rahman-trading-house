@@ -231,6 +231,87 @@
   animation-play-state: paused;
 }
 
+.animate-skyline-slide {
+  display: flex;
+  width: 200%;
+  animation: srth-marquee 30s linear infinite;
+}
+
+@keyframes globe-spin {
+  from {
+    transform: translateX(0px);
+  }
+  to {
+    transform: translateX(-240px);
+  }
+}
+
+@keyframes orbit-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-globe-spin {
+  animation: globe-spin 12s linear infinite;
+}
+
+.animate-orbit-slow {
+  transform-origin: center;
+  animation: orbit-slow 10s linear infinite;
+}
+
+.animate-orbit-reverse {
+  transform-origin: center;
+  animation: orbit-reverse 14s linear infinite;
+}
+
+.animate-orbit-reverse {
+  transform-origin: center;
+  animation: orbit-reverse 22s linear infinite;
+}
+
+.animate-float-slow {
+  animation: float-slow 5.2s ease-in-out infinite;
+}
+
+.animate-caret-blink {
+  animation: caret-blink 0.9s step-end infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-page-enter,
   .animate-bar-y,
@@ -239,7 +320,12 @@
   .animate-area-fade,
   .animate-dot-pop,
   .animate-donut-reveal,
-  .animate-srth-marquee {
+  .animate-srth-marquee,
+  .animate-globe-spin,
+  .animate-orbit-slow,
+  .animate-orbit-reverse,
+  .animate-float-slow,
+  .animate-caret-blink {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     opacity: 1 !important;

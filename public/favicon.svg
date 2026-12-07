@@ -1,50 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="64" height="64" fill="none">
   <defs>
-    <linearGradient id="bagBody" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#2b2e27" />
-      <stop offset="100%" stop-color="#141612" />
+    <linearGradient id="srGold" x1="18" y1="10" x2="86" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d49e35" />
+      <stop offset="28%" stop-color="#f9e69b" />
+      <stop offset="50%" stop-color="#fff7cf" />
+      <stop offset="72%" stop-color="#d6a139" />
+      <stop offset="100%" stop-color="#9e6d18" />
     </linearGradient>
-    <linearGradient id="limeAccent" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#dcf96d" />
-      <stop offset="100%" stop-color="#9fd12e" />
+    <linearGradient id="srGoldDiag" x1="25" y1="22" x2="72" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7e296" />
+      <stop offset="48%" stop-color="#fff6cc" />
+      <stop offset="100%" stop-color="#b88322" />
     </linearGradient>
   </defs>
-  <!-- Transparent background (no backdrop rect) -->
-  <!-- Stylish shopping bag handle -->
+  <!-- Transparent background -->
   <path
-    d="M21 22V17C21 10.925 25.925 6 32 6C38.075 6 43 10.925 43 17V22"
-    fill="none"
-    stroke="#1f211d"
-    stroke-width="4.5"
-    stroke-linecap="round"
+    d="M28 14 H52 C66 14 75 21 75 32.5 C75 42.5 67 48.5 55.5 50.5 L77.5 73 C83 78.5 87.5 81 92 81.2 C86.5 84.2 79 84.5 72.5 80 C68 76.8 62.5 70.2 50 54.5 L42.5 47.5 H48.5 C60 47.5 67 42 67 32.5 C67 23 60 18.5 49.5 18.5 H42 V24 H37 V18.5 C34.5 17 31 15.6 28 14 Z"
+    fill="url(#srGold)"
   />
   <path
-    d="M21 22V17C21 10.925 25.925 6 32 6C38.075 6 43 10.925 43 17V22"
-    fill="none"
-    stroke="url(#limeAccent)"
-    stroke-width="2"
-    stroke-linecap="round"
+    d="M36 28.5 H42.5 V68.5 C45 69.2 47.5 70 50 71 H29 C31.5 70 34 69.2 36 68.5 V28.5 Z"
+    fill="url(#srGold)"
   />
-  <!-- Bag body -->
   <path
-    d="M11 22.5C11 20.567 12.567 19 14.5 19H49.5C51.433 19 53 20.567 53 22.5L56.2 52.5C56.5 55.8 53.9 59 50.5 59H13.5C10.1 59 7.5 55.8 7.8 52.5L11 22.5Z"
-    fill="url(#bagBody)"
-    stroke="#c7f051"
-    stroke-opacity="0.45"
-    stroke-width="1.5"
+    d="M49 23.5 C46.5 22.8 44 22.5 41 22.5 C30 22.5 23 28.5 23 36.5 C23 44 28.5 48.5 36.5 53.8 C44.5 59 51.5 63.5 51.5 71.5 C51.5 79.5 44.5 85 34.5 85 C23.5 85 16 78 16 67 C16 63.5 17 60.5 18.5 58 C17.8 61 17.6 63.8 18.2 66.5 C20 74.5 26.5 80 34.5 80 C42.5 80 47 75.5 47 69.5 C47 63.5 41.5 59.5 34 54.2 C25.5 48.2 18.5 43.2 18.5 34.8 C18.5 25.8 26.5 19.5 38.5 19.5 C42.5 19.5 46 20.2 49 21.5 V23.5 Z"
+    fill="url(#srGoldDiag)"
   />
-  <!-- Handle rivet dots -->
-  <circle cx="21" cy="24.5" r="2" fill="#dcf96d" />
-  <circle cx="43" cy="24.5" r="2" fill="#dcf96d" />
-  <!-- SR monogram on the bag -->
-  <text
-    x="32"
-    y="47"
-    text-anchor="middle"
-    font-family="Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif"
-    font-size="22"
-    font-weight="800"
-    letter-spacing="-1"
-    fill="url(#limeAccent)"
-  >SR</text>
 </svg>
