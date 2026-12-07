@@ -146,7 +146,7 @@ export function ProductsPage() {
   const [selectedItems, setSelectedItems] = useState<
     Array<{
       id: string;
-      code: string;
+      cnNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
@@ -191,26 +191,12 @@ export function ProductsPage() {
     });
   }, [state.products, stockByProductId, search, dateFilter, categoryFilter, lowStockOnly]);
 
-  const suggestNextCode = (prefix = 'SR', extraUsed?: Set<string>): string => {
-    const used = new Set<string>(state.products.map((p) => p.code.toUpperCase()));
-    if (extraUsed) {
-      for (const c of extraUsed) used.add(c.toUpperCase());
-    }
-    let nextNum = state.products.length + 1;
-    let candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
-    while (used.has(candidate.toUpperCase())) {
-      nextNum += 1;
-      candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
-    }
-    return candidate;
-  };
-
   const openAddDialog = () => {
     setEditingProduct(null);
     setForm({
       ...EMPTY_FORM,
       date: todayISO(),
-      code: suggestNextCode('TS'),
+      code: '',
     });
     setFormError(null);
     setNameDropdownOpen(false);
@@ -252,17 +238,31 @@ export function ProductsPage() {
   }, [form.name]);
 
   const selectGarmentOption = (option: GarmentOption) => {
-    const queuedCodes = new Set(selectedItems.map((item) => item.code.toUpperCase()));
     setForm((prev) => ({
       ...prev,
       name: option.name,
       category: option.category,
-      code: editingProduct ? prev.code : suggestNextCode(option.codePrefix, queuedCodes),
     }));
     setNameDropdownOpen(false);
   };
 
   const handleQueueCurrentProduct = () => {
+    const stampedCn = form.code.trim().toUpperCase();
+    if (!stampedCn) {
+      toast.error('Please enter a CN Number before adding a product.');
+      setFormError('Please enter a CN Number before adding a product.');
+      document.getElementById('cn-number')?.focus();
+      return;
+    }
+    const existsInCatalog = state.products.some(
+      (p) => p.code.toLowerCase() === stampedCn.toLowerCase(),
+    );
+    if (existsInCatalog) {
+      toast.error(`CN Number "${stampedCn}" already exists. Use a unique CN Number.`);
+      setFormError(`CN Number "${stampedCn}" already exists. Use a unique CN Number.`);
+      document.getElementById('cn-number')?.focus();
+      return;
+    }
     const trimmedName = form.name.trim();
     if (!trimmedName) {
       setFormError('Please select or type a product name before ticking.');
@@ -274,33 +274,39 @@ export function ProductsPage() {
       return;
     }
     const qty = Math.floor(parsedQty);
-    const usedCodes = new Set<string>([
-      ...state.products.map((p) => p.code.toUpperCase()),
-      ...selectedItems.map((item) => item.code.toUpperCase()),
-    ]);
-    const matchedOption = ALL_GARMENT_OPTIONS.find(
-      (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
-    );
-    const prefix = matchedOption?.codePrefix ?? 'SR';
-    const rawCode = form.code.trim().toUpperCase();
-    const resolvedCode =
-      rawCode && !usedCodes.has(rawCode) ? rawCode : suggestNextCode(prefix, usedCodes);
+    const itemKey = `${stampedCn}::${trimmedName.toLowerCase()}`;
 
-    usedCodes.add(resolvedCode);
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        id: `${resolvedCode}-${Date.now()}-${prev.length}`,
-        code: resolvedCode,
-        name: trimmedName,
-        category: form.category,
-        quantity: qty,
-      },
-    ]);
+    setSelectedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === stampedCn &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + qty,
+                category: form.category,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          cnNumber: stampedCn,
+          name: trimmedName,
+          category: form.category,
+          quantity: qty,
+        },
+      ];
+    });
     setForm((prev) => ({
       ...prev,
       name: '',
-      code: suggestNextCode('TS', usedCodes),
     }));
     setInlineQty('1');
     setFormError(null);
@@ -371,36 +377,34 @@ export function ProductsPage() {
     }
 
     // Create mode: support multiple queued products + optional active input
-    const usedCodes = new Set<string>(state.products.map((p) => p.code.toUpperCase()));
+    const existingCatalogCodes = new Set<string>(
+      state.products.map((p) => p.code.toUpperCase()),
+    );
     const batch: Array<{
-      code: string;
+      cnNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
-    }> = [];
-
-    for (const item of selectedItems) {
-      let resolvedCode = item.code.trim().toUpperCase();
-      if (!resolvedCode || usedCodes.has(resolvedCode)) {
-        const opt = ALL_GARMENT_OPTIONS.find(
-          (o) => o.name.toLowerCase() === item.name.toLowerCase(),
-        );
-        resolvedCode = suggestNextCode(opt?.codePrefix ?? 'SR', usedCodes);
-      }
-      usedCodes.add(resolvedCode);
-      batch.push({
-        code: resolvedCode,
-        name: item.name,
-        category: item.category,
-        quantity: Math.max(0, Math.floor(item.quantity)),
-      });
-    }
+    }> = selectedItems.map((item) => ({
+      cnNumber: item.cnNumber.trim().toUpperCase(),
+      name: item.name,
+      category: item.category,
+      quantity: Math.max(0, Math.floor(item.quantity)),
+    }));
 
     const activeName = form.name.trim();
     if (activeName) {
       const activeCode = form.code.trim().toUpperCase();
-      if (batch.length === 0 && activeCode && usedCodes.has(activeCode)) {
+      if (!activeCode) {
+        toast.error('Please enter a CN Number before saving.');
+        setFormError('CN Number is required.');
+        document.getElementById('cn-number')?.focus();
+        return;
+      }
+      if (existingCatalogCodes.has(activeCode)) {
+        toast.error(`CN Number "${activeCode}" already exists. Use a unique CN Number.`);
         setFormError(`CN Number "${activeCode}" already exists. Use a unique CN Number.`);
+        document.getElementById('cn-number')?.focus();
         return;
       }
       const stockNum = Number(inlineQty) || 0;
@@ -408,23 +412,34 @@ export function ProductsPage() {
         setFormError('Stock must be a valid non-negative number.');
         return;
       }
-      const opt = ALL_GARMENT_OPTIONS.find(
-        (o) => o.name.toLowerCase() === activeName.toLowerCase(),
+      const existingIdx = batch.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === activeCode &&
+          item.name.toLowerCase() === activeName.toLowerCase(),
       );
-      const resolvedCode =
-        activeCode && !usedCodes.has(activeCode)
-          ? activeCode
-          : suggestNextCode(opt?.codePrefix ?? 'SR', usedCodes);
-      usedCodes.add(resolvedCode);
-      batch.push({
-        code: resolvedCode,
-        name: activeName,
-        category: form.category,
-        quantity: Math.max(0, Math.floor(stockNum)),
-      });
+      const existingItem = existingIdx >= 0 ? batch[existingIdx] : undefined;
+      if (existingItem) {
+        batch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + Math.max(0, Math.floor(stockNum)),
+        };
+      } else {
+        batch.push({
+          cnNumber: activeCode,
+          name: activeName,
+          category: form.category,
+          quantity: Math.max(0, Math.floor(stockNum)),
+        });
+      }
     }
 
     if (batch.length === 0) {
+      if (!form.code.trim()) {
+        toast.error('Please enter a CN Number before adding a product.');
+        setFormError('CN Number and product name are required.');
+        document.getElementById('cn-number')?.focus();
+        return;
+      }
       setFormError('Please select or enter at least one product.');
       return;
     }
@@ -433,7 +448,7 @@ export function ProductsPage() {
     for (const item of batch) {
       addProduct({
         date: resolvedDate,
-        code: item.code,
+        code: item.cnNumber,
         name: item.name,
         category: item.category,
         unit: 'piece',
@@ -443,7 +458,7 @@ export function ProductsPage() {
     }
 
     if (batch.length === 1) {
-      toast.success(`Added CN ${batch[0]!.code} (${batch[0]!.name})`);
+      toast.success(`Added CN ${batch[0]!.cnNumber} (${batch[0]!.name})`);
     } else {
       const totalQty = batch.reduce((sum, i) => sum + i.quantity, 0);
       toast.success(`Added ${batch.length} products (${totalQty.toLocaleString('en-IN')} pcs total)`);
@@ -905,7 +920,7 @@ export function ProductsPage() {
                   id="cn-number"
                   value={form.code}
                   onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
-                  placeholder="e.g. TS-017"
+                  placeholder="Enter CN number..."
                   className="rounded-xl font-mono uppercase"
                   required={editingProduct !== null || selectedItems.length === 0}
                 />
@@ -1050,8 +1065,8 @@ export function ProductsPage() {
                           key={item.id}
                           className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                         >
-                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
-                            {item.code}
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {item.cnNumber}
                           </span>
                           <span className="font-medium text-foreground">{item.name}</span>
                           <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
@@ -1059,7 +1074,7 @@ export function ProductsPage() {
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.name}`}
+                            aria-label={`Remove ${item.cnNumber} ${item.name}`}
                             onClick={() =>
                               setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
                             }

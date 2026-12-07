@@ -438,6 +438,7 @@ export function exportToPDF(options: PdfExportOptions): void {
   const company = resolveCompany(options.company);
   const orientation =
     options.orientation ?? (options.headers.length >= 7 ? 'landscape' : 'portrait');
+  const pageMinHeight = orientation === 'landscape' ? 'calc(210mm - 1mm)' : 'calc(297mm - 1mm)';
   const cleanTitle = sanitizePdfFilename(options.filename);
   const generatedAt = formatGeneratedTimestamp();
 
@@ -524,6 +525,12 @@ export function exportToPDF(options: PdfExportOptions): void {
       font-size: 10.5px;
       line-height: 1.45;
     }
+    @media print {
+      html, body {
+        margin: 0;
+        padding: 0;
+      }
+    }
 
     /* Repeating diagonal company logo & name watermark on every printed PDF page */
     .watermark {
@@ -587,7 +594,11 @@ export function exportToPDF(options: PdfExportOptions): void {
     .doc {
       position: relative;
       z-index: 1;
-      padding: 14mm 12mm 16mm 12mm;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      min-height: ${pageMinHeight};
+      padding: 14mm 12mm 14mm 12mm;
     }
 
     /* Executive Letterhead */
@@ -1071,8 +1082,14 @@ export function exportToPDF(options: PdfExportOptions): void {
     }
 
     /* Signatory & Document Footer */
+    .page-bottom {
+      margin-top: auto;
+      padding-top: 24px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
     .signatures {
-      margin-top: 28px;
+      margin-top: 0;
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 28px;
@@ -1154,25 +1171,27 @@ export function exportToPDF(options: PdfExportOptions): void {
       </table>
     </div>
 
-    <div class="signatures">
-      <div class="sig-box">
-        <div class="sig-title">Prepared By</div>
-        <div class="sig-sub">Inventory / Operations</div>
+    <div class="page-bottom">
+      <div class="signatures">
+        <div class="sig-box">
+          <div class="sig-title">Prepared By</div>
+          <div class="sig-sub">Inventory / Operations</div>
+        </div>
+        <div class="sig-box">
+          <div class="sig-title">Checked By</div>
+          <div class="sig-sub">Branch Manager</div>
+        </div>
+        <div class="sig-box">
+          <div class="sig-title">Authorized Signatory</div>
+          <div class="sig-sub">${escapeHtml(company.name)}</div>
+        </div>
       </div>
-      <div class="sig-box">
-        <div class="sig-title">Checked By</div>
-        <div class="sig-sub">Branch Manager</div>
-      </div>
-      <div class="sig-box">
-        <div class="sig-title">Authorized Signatory</div>
-        <div class="sig-sub">${escapeHtml(company.name)}</div>
-      </div>
-    </div>
 
-    <footer class="doc-footer">
-      <span>${escapeHtml(company.name)} &mdash; Official Inventory &amp; Stock Report</span>
-      <span>Printed ${escapeHtml(generatedAt)}</span>
-    </footer>
+      <footer class="doc-footer">
+        <span>${escapeHtml(company.name)} &mdash; Official Inventory &amp; Stock Report</span>
+        <span>Printed ${escapeHtml(generatedAt)}</span>
+      </footer>
+    </div>
   </div>
 </body>
 </html>`;
