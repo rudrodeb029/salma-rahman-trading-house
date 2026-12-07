@@ -41,9 +41,11 @@ export function AdminLogin({
       <div className="w-full max-w-sm">
         <div className="card-surface p-6 sm:p-8">
           <div className="flex flex-col items-center text-center">
-            <div className="grid size-12 place-items-center rounded-full bg-lime-soft text-sm font-semibold">
-              {initials}
-            </div>
+            <img
+              src={state.company.logoDataUrl || "/company-logo.png"}
+              alt={state.company.name || initials}
+              className="size-14 object-contain"
+            />
             <h1 className="mt-4 text-xl font-semibold tracking-tight">Admin Panel</h1>
             <p className="mt-1 text-xs text-muted-foreground">{state.company.name}</p>
           </div>
