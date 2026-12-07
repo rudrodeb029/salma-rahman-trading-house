@@ -1,534 +1,514 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+﻿import { Link, createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Bell,
-  Boxes,
-  Check,
-  FileBarChart,
-  LayoutGrid,
-  Menu,
-  MoreVertical,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  LogIn,
+  MapPin,
   Package,
-  Plus,
+  Phone,
+  Radio,
   Search,
-  Settings,
-  Shield,
+  Sparkles,
   Truck,
-  Undo2,
-  Users,
-  X,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { toast } from "sonner";
-import { CommandPalette } from "@/components/layout/CommandPalette";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { canAccessPage, canMutate, getAllowedPages, getRoleMeta } from "@/lib/rbac";
-import { CustomersPage } from "@/pages/CustomersPage";
-import { DashboardPage } from "@/pages/DashboardPage";
-import { NotificationsPage } from "@/pages/NotificationsPage";
-import { ProductsPage } from "@/pages/ProductsPage";
-import { PurchasesPage } from "@/pages/PurchasesPage";
-import { ReportsPage } from "@/pages/ReportsPage";
-import { ReturnsPage } from "@/pages/ReturnsPage";
-import { NewSaleDialog, SalesPage } from "@/pages/SalesPage";
-import { SettingsPage } from "@/pages/SettingsPage";
-import { StockPage } from "@/pages/StockPage";
-import { SuppliersPage } from "@/pages/SuppliersPage";
+import { formatDate } from "@/lib/format";
 import { useErp } from "@/store/erp-store";
-import type { PageId, Role } from "@/types/erp";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Salma Rahman Trading House — Product & Stock Manager" },
+      { title: "Salma Rahman Trading House — Garments Wholesale & Retail" },
       {
         name: "description",
         content:
-          "Product catalog, live stock ledger, stock in/out, returns, damage tracking, and inventory reports for Salma Rahman Trading House.",
+          "Salma Rahman Trading House — garments wholesale and retail, live courier tracking, and Dhaka showroom locations.",
       },
-      { property: "og:title", content: "Salma Rahman Trading House — Product & Stock Manager" },
+      { property: "og:title", content: "Salma Rahman Trading House" },
       {
         property: "og:description",
         content:
-          "Product catalog, live stock ledger, stock in/out, returns, damage tracking, and inventory reports for Salma Rahman Trading House.",
+          "Salma Rahman Trading House — garments wholesale and retail, live courier tracking, and Dhaka showroom locations.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: AppShell,
+  component: HomePage,
 });
 
-interface NavItem {
-  id: PageId;
-  label: string;
-  icon: LucideIcon;
-}
-
-const NAV_GROUPS: Array<{ group: string; items: NavItem[] }> = [
-  {
-    group: "Workspace",
-    items: [
-      { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
-      { id: "notifications", label: "Notifications", icon: Bell },
-    ],
-  },
-  {
-    group: "Inventory",
-    items: [
-      { id: "products", label: "Products", icon: Package },
-      { id: "stock", label: "Stock & Damage", icon: Boxes },
-    ],
-  },
-  {
-    group: "Stock Movement",
-    items: [
-      { id: "purchases", label: "Stock In", icon: ArrowDownToLine },
-      { id: "sales", label: "Stock Out", icon: ArrowUpFromLine },
-      { id: "returns", label: "Returns", icon: Undo2 },
-    ],
-  },
-  {
-    group: "Directory",
-    items: [
-      { id: "customers", label: "Customers", icon: Users },
-      { id: "suppliers", label: "Suppliers", icon: Truck },
-    ],
-  },
-  {
-    group: "Insights",
-    items: [{ id: "reports", label: "Reports", icon: FileBarChart }],
-  },
+const MARQUEE_ITEMS = [
+  "T-Shirt Collection",
+  "Drop Shoulder T-Shirt",
+  "Polo Shirts",
+  "Denim Pant",
+  "Brand Pant",
+  "Export Pant",
+  "Local Pant",
+  "Casual & Formal Shirts",
+  "Sundarban Courier Dispatch",
+  "Jononi Parcel Service",
+  "Wholesale & Retail Garments",
+  "Nationwide Delivery Across Bangladesh",
 ];
 
-const ALL_PAGE_IDS = new Set<PageId>([
-  "dashboard",
-  "notifications",
-  "products",
-  "stock",
-  "sales",
-  "purchases",
-  "returns",
-  "customers",
-  "suppliers",
-  "reports",
-  "settings",
-]);
-
-const ROLES: Role[] = ["owner", "manager", "salesperson"];
-
-function isValidPageId(value: string | null): value is PageId {
-  return value !== null && ALL_PAGE_IDS.has(value as PageId);
+interface LocationSpot {
+  id: string;
+  name: string;
+  badge: string;
+  address: string;
+  hours: string;
+  phone: string;
+  mapQuery: string;
+  status: string;
 }
 
-function getPageBreadcrumb(pageId: PageId): { group: string; label: string } {
-  if (pageId === "settings") return { group: "System", label: "Settings" };
-  for (const g of NAV_GROUPS) {
-    const found = g.items.find((i) => i.id === pageId);
-    if (found) return { group: g.group, label: found.label };
-  }
-  return { group: "Workspace", label: "Dashboard" };
-}
+function HomePage() {
+  const { state } = useErp();
+  const [trackingQuery, setTrackingQuery] = useState("");
+  const [searchedQuery, setSearchedQuery] = useState("");
+  const [activeLocationId, setActiveLocationId] = useState("showroom");
 
-function AppShell() {
-  const { state, unreadAlertCount, setRole } = useErp();
-  const role = state.currentRole;
-  const roleMeta = getRoleMeta(role);
+  const companyName = state.company.name || "Salma Rahman Trading House";
+  const companyTagline =
+    state.company.tagline || "Quality Garments Wholesale & Retail · Nationwide Dispatch";
+  const companyAddress = state.company.address || "Gulistan & Islampur, Dhaka, Bangladesh";
+  const companyPhone = state.company.phone || "+880 1700-000000";
 
-  const [period, setPeriod] = useState<"Today" | "Month" | "Year">("Month");
-  const [activePage, setActivePage] = useState<PageId>("dashboard");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [newSaleOpen, setNewSaleOpen] = useState(false);
-
-  // Sync initial page from URL ?page=<pageId> on client
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const paramPage = params.get("page");
-    if (isValidPageId(paramPage) && canAccessPage(role, paramPage)) {
-      setActivePage(paramPage);
-    }
-  }, []);
-
-  // Keep URL ?page=<pageId> in sync safely on client
-  const navigate = useCallback(
-    (page: PageId) => {
-      if (!canAccessPage(role, page)) {
-        toast.error(`Your current role (${roleMeta.shortLabel}) cannot access this section.`);
-        return;
-      }
-      setActivePage(page);
-      setMobileMenuOpen(false);
-      if (typeof window !== "undefined") {
-        const url = new URL(window.location.href);
-        if (page === "dashboard") {
-          url.searchParams.delete("page");
-        } else {
-          url.searchParams.set("page", page);
-        }
-        window.history.replaceState({}, "", url.toString());
-      }
-    },
-    [role, roleMeta.shortLabel],
+  const locations = useMemo<LocationSpot[]>(
+    () => [
+      {
+        id: "showroom",
+        name: "Main Wholesale Showroom",
+        badge: "Head Office",
+        address: companyAddress,
+        hours: "Sat – Thu · 10:00 AM – 8:30 PM",
+        phone: companyPhone,
+        mapQuery: companyAddress,
+        status: "Live · Open for Wholesale & Retail",
+      },
+      {
+        id: "dispatch",
+        name: "Sundarban & Jononi Dispatch Hub",
+        badge: "Courier Desk",
+        address: "Motijheel & Gulistan Courier Point, Dhaka, Bangladesh",
+        hours: "Daily · 11:00 AM – 9:00 PM",
+        phone: companyPhone,
+        mapQuery: "Gulistan, Dhaka, Bangladesh",
+        status: "Live · Same-Day Parcel Booking",
+      },
+      {
+        id: "warehouse",
+        name: "Garment Stock & QC Warehouse",
+        badge: "Inventory Hub",
+        address: "Mirpur & Uttara Garment Zone, Dhaka, Bangladesh",
+        hours: "Sat – Thu · 9:30 AM – 7:30 PM",
+        phone: companyPhone,
+        mapQuery: "Dhaka, Bangladesh",
+        status: "Live · Quality Check & Packing",
+      },
+    ],
+    [companyAddress, companyPhone],
   );
 
-  // Gracefully fall back if role changes and current page is no longer allowed
-  useEffect(() => {
-    if (!canAccessPage(role, activePage)) {
-      const allowed = getAllowedPages(role);
-      const fallback = allowed[0] ?? "dashboard";
-      setActivePage(fallback);
-      if (typeof window !== "undefined") {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("page");
-        window.history.replaceState({}, "", url.toString());
-      }
-    }
-  }, [role, activePage]);
+  const activeLocation: LocationSpot =
+    locations.find((loc) => loc.id === activeLocationId) ?? locations[0]!;
 
-  // Global ⌘K / Ctrl+K shortcut
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCmdOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  const recentRefs = useMemo(() => {
+    return [...state.sales]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 4)
+      .map((s) => s.invoiceNo);
+  }, [state.sales]);
 
-  const visibleNavGroups = useMemo(() => {
-    return NAV_GROUPS.map((g) => ({
-      ...g,
-      items: g.items.filter((item) => canAccessPage(role, item.id)),
-    })).filter((g) => g.items.length > 0);
-  }, [role]);
+  const trackedSale = useMemo(() => {
+    const q = searchedQuery.trim().toLowerCase();
+    if (!q) return null;
+    return (
+      state.sales.find(
+        (s) =>
+          s.invoiceNo.toLowerCase() === q ||
+          (s.trackingNo && s.trackingNo.toLowerCase() === q) ||
+          s.invoiceNo.toLowerCase().includes(q),
+      ) ?? null
+    );
+  }, [searchedQuery, state.sales]);
 
-  const breadcrumb = getPageBreadcrumb(activePage);
-  const canCreateStockOut = canMutate(role, "sales");
-  const companyInitials = (state.company.logoText || state.company.name.slice(0, 2) || "SR")
-    .slice(0, 2)
-    .toUpperCase();
+  const trackedProduct = useMemo(() => {
+    if (!trackedSale) return null;
+    return state.products.find((p) => p.id === trackedSale.productId) ?? null;
+  }, [trackedSale, state.products]);
 
-  const handleRoleSwitch = (nextRole: Role) => {
-    setRole(nextRole);
-    const nextMeta = getRoleMeta(nextRole);
-    toast.success(`Switched to ${nextMeta.label}`);
-  };
-
-  const renderPage = () => {
-    switch (activePage) {
-      case "dashboard":
-        return <DashboardPage period={period} onNavigate={navigate} />;
-      case "notifications":
-        return <NotificationsPage onNavigate={navigate} />;
-      case "products":
-        return <ProductsPage />;
-      case "stock":
-        return <StockPage />;
-      case "sales":
-        return <SalesPage />;
-      case "purchases":
-        return <PurchasesPage />;
-      case "returns":
-        return <ReturnsPage />;
-      case "customers":
-        return <CustomersPage />;
-      case "suppliers":
-        return <SuppliersPage />;
-      case "reports":
-        return <ReportsPage />;
-      case "settings":
-        return <SettingsPage />;
-      default:
-        return <DashboardPage period={period} onNavigate={navigate} />;
-    }
+  const handleTrackSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearchedQuery(trackingQuery.trim());
   };
 
   return (
-    <div className="min-h-screen overflow-x-hidden p-3 sm:p-4 lg:p-5">
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-foreground/30 lg:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-        />
-      )}
-
-      <div className="flex gap-5">
-        {/* Sidebar */}
-        <aside
-          className={`card-surface fixed inset-y-3 left-3 z-50 w-64 max-w-[85vw] shrink-0 flex-col p-4 print:hidden lg:sticky lg:top-5 lg:flex lg:h-[calc(100vh-2.5rem)] ${
-            mobileMenuOpen ? "flex" : "hidden"
-          }`}
-        >
-          <button
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close menu"
-            className="absolute right-3 top-3 grid size-8 place-items-center rounded-lg hover:bg-accent lg:hidden"
-          >
-            <X className="size-4" />
-          </button>
-
-          {/* Dynamic Company Branding */}
-          <button
-            type="button"
-            onClick={() => navigate("dashboard")}
-            className="flex items-center gap-3 px-1 pt-1 text-left"
-          >
-            {state.company.logoDataUrl ? (
-              <img
-                src={state.company.logoDataUrl}
-                alt={state.company.name}
-                className="size-11 shrink-0 object-contain"
-              />
-            ) : (
-              <div className="grid size-11 shrink-0 place-items-center rounded-xl bar-dark shadow-md">
-                <span className="text-lg font-bold text-lime">{companyInitials}</span>
-              </div>
-            )}
-            <div className="min-w-0 leading-none">
-              <p className="font-brand-serif truncate text-[21px] font-medium leading-[1.05] tracking-[0.01em] text-[#2e241d]">
-                {state.company.name}
+    <div className="min-h-screen bg-[#0c0e0c] text-white selection:bg-lime selection:text-black">
+      {/* Top Navbar */}
+      <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-black/45 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+          <a href="#top" className="flex items-center gap-3">
+            <img
+              src={state.company.logoDataUrl || "/company-logo.png"}
+              alt={companyName}
+              className="size-10 rounded-full border border-white/20 object-cover bg-white/95"
+            />
+            <div className="min-w-0 leading-tight">
+              <p className="font-serif text-base font-semibold tracking-wide text-white sm:text-lg">
+                {companyName}
               </p>
-              <p className="font-brand-script mt-0.5 truncate text-[17px] leading-[1.1] text-[#6d513b]">
-                {state.company.tagline}
+              <p className="hidden text-[11px] text-white/65 sm:block">
+                Garments Wholesale &amp; Nationwide Dispatch
               </p>
             </div>
-          </button>
+          </a>
 
-          {/* Search trigger -> Command Palette */}
-          <button
-            type="button"
-            onClick={() => setCmdOpen(true)}
-            className="mt-5 flex items-center gap-2 rounded-xl border bg-muted px-3 py-2 text-left text-sm text-muted-foreground transition hover:bg-accent"
-          >
-            <Search className="size-4 shrink-0" />
-            <span className="flex-1 truncate">Search everything</span>
-            <kbd className="rounded-md border bg-card px-1.5 text-[10px]">⌘K</kbd>
-          </button>
-
-          {/* Navigation */}
-          <nav className="mt-2 flex-1 overflow-y-auto pr-1">
-            {visibleNavGroups.map((g) => (
-              <div key={g.group} className="mt-4">
-                <p className="px-3 pb-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                  {g.group}
-                </p>
-                {g.items.map((it) => {
-                  const on = activePage === it.id;
-                  const badge = it.id === "notifications" ? unreadAlertCount : 0;
-                  return (
-                    <button
-                      key={it.id}
-                      onClick={() => navigate(it.id)}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
-                        on
-                          ? "bg-primary text-primary-foreground shadow-md"
-                          : "text-foreground hover:bg-accent"
-                      }`}
-                    >
-                      <it.icon className={`size-4 ${on ? "text-lime" : "text-muted-foreground"}`} />
-                      <span className="flex-1 text-left">{it.label}</span>
-                      {badge > 0 && (
-                        <span
-                          className={`rounded-md px-1.5 text-[10px] font-semibold ${
-                            on
-                              ? "bg-lime text-primary"
-                              : "bg-peach-soft text-peach"
-                          }`}
-                        >
-                          {badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+          <nav className="hidden items-center gap-6 text-xs font-medium text-white/80 md:flex">
+            <a href="#tracking" className="transition hover:text-lime">
+              Live Tracking
+            </a>
+            <a href="#locations" className="transition hover:text-lime">
+              Live Locations
+            </a>
           </nav>
 
-          {/* Settings link (Owner only) */}
-          {canAccessPage(role, "settings") && (
-            <button
-              onClick={() => navigate("settings")}
-              className={`mt-2 flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
-                activePage === "settings"
-                  ? "bg-primary text-primary-foreground shadow-md"
-                  : "text-foreground hover:bg-accent"
-              }`}
+          <Link
+            to="/admin"
+            className="inline-flex items-center gap-2 rounded-full bg-lime px-4 py-2 text-xs font-semibold text-black shadow-sm transition hover:bg-lime/90 sm:px-5 sm:text-sm"
+          >
+            <LogIn className="size-3.5 sm:size-4" />
+            Admin Login
+          </Link>
+        </div>
+      </header>
+
+      {/* Hero Section with Background Video + Sliding Text */}
+      <section
+        id="top"
+        className="relative flex min-h-screen flex-col justify-between overflow-hidden pt-20"
+      >
+        {/* Full-bleed Background Video */}
+        <div className="pointer-events-none absolute inset-0 z-0">
+          <video
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="auto"
+            className="h-full w-full object-cover opacity-55"
+          >
+            <source
+              src="https://videos.pexels.com/video-files/6069547/6069547-uhd_2560_1440_25fps.mp4"
+              type="video/mp4"
+            />
+            <source
+              src="https://videos.pexels.com/video-files/3205917/3205917-hd_1920_1080_25fps.mp4"
+              type="video/mp4"
+            />
+          </video>
+          {/* Ambient dark editorial gradient overlay */}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/50 to-[#0c0e0c]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(202,235,103,0.16),transparent_45%)]" />
+        </div>
+
+        {/* Hero Center Content */}
+        <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col items-start justify-center px-4 py-16 sm:px-6 lg:px-8">
+          <div className="inline-flex items-center gap-2 rounded-full border border-lime/30 bg-lime/10 px-3.5 py-1.5 text-xs font-medium text-lime backdrop-blur-sm">
+            <span className="relative flex size-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lime opacity-75" />
+              <span className="relative inline-flex size-2 rounded-full bg-lime" />
+            </span>
+            Live Dispatch &amp; Store Tracking Active · Dhaka, Bangladesh
+          </div>
+
+          <h1 className="mt-6 max-w-4xl font-serif text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-6xl lg:text-7xl">
+            {companyName}
+          </h1>
+
+          <p className="mt-5 max-w-2xl text-sm leading-relaxed text-white/75 sm:text-base lg:text-lg">
+            {companyTagline}. Direct wholesale &amp; retail supply of T-Shirts, Drop Shoulder,
+            Polo, Denim, Brand &amp; Export Pants, and Shirts with live Sundarban &amp; Jononi
+            courier tracking across Bangladesh.
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <a
+              href="#tracking"
+              className="inline-flex items-center gap-2 rounded-full bg-lime px-6 py-3 text-sm font-semibold text-black transition hover:bg-lime/90"
             >
-              <Settings
-                className={`size-4 ${
-                  activePage === "settings" ? "text-lime" : "text-muted-foreground"
-                }`}
+              <Truck className="size-4" />
+              Live Track Order
+              <ArrowRight className="size-4" />
+            </a>
+            <a
+              href="#locations"
+              className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-6 py-3 text-sm font-medium text-white backdrop-blur-sm transition hover:bg-white/20"
+            >
+              <MapPin className="size-4 text-lime" />
+              Live Locations
+            </a>
+          </div>
+        </div>
+
+        {/* Sliding Text Marquee */}
+        <div className="relative z-10 border-y border-white/15 bg-black/60 py-3.5 backdrop-blur-md">
+          <div className="overflow-hidden">
+            <div className="animate-srth-marquee items-center gap-8">
+              {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
+                <div
+                  key={`${item}-${idx}`}
+                  className="flex shrink-0 items-center gap-3 text-xs font-medium uppercase tracking-[0.18em] text-white/90 sm:text-sm"
+                >
+                  <Sparkles className="size-3.5 text-lime" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Live Order & Courier Tracking Section */}
+      <section id="tracking" className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 backdrop-blur-sm sm:p-8 lg:p-10">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-lime">
+                <Radio className="size-3.5" />
+                Live Courier Tracking
+              </div>
+              <h2 className="mt-2 font-serif text-2xl font-semibold text-white sm:text-3xl lg:text-4xl">
+                Track Your Shipment Live
+              </h2>
+              <p className="mt-1.5 max-w-xl text-xs text-white/65 sm:text-sm">
+                Enter your Order Number or Courier Reference to check live dispatch status via
+                Sundarban or Jononi Courier.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleTrackSubmit} className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-white/50" />
+              <input
+                type="text"
+                value={trackingQuery}
+                onChange={(e) => setTrackingQuery(e.target.value)}
+                placeholder="Enter Order Number (e.g., OUT-2026-001)..."
+                className="h-12 w-full rounded-full border border-white/15 bg-black/50 pl-11 pr-4 text-sm text-white placeholder:text-white/40 outline-none transition focus:border-lime"
               />
-              <span>Settings</span>
+            </div>
+            <button
+              type="submit"
+              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-lime px-7 text-sm font-semibold text-black transition hover:bg-lime/90"
+            >
+              <Truck className="size-4" />
+              Track Now
             </button>
+          </form>
+
+          {recentRefs.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-white/60">
+              <span>Quick test:</span>
+              {recentRefs.map((ref) => (
+                <button
+                  key={ref}
+                  type="button"
+                  onClick={() => {
+                    setTrackingQuery(ref);
+                    setSearchedQuery(ref);
+                  }}
+                  className="cursor-pointer rounded-full border border-white/15 bg-white/5 px-3 py-1 font-mono text-[11px] text-white/85 transition hover:border-lime/50 hover:text-lime"
+                >
+                  {ref}
+                </button>
+              ))}
+            </div>
           )}
 
-          {/* Bottom Profile Card -> Role Switcher Dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="mt-2 flex w-full items-center gap-3 rounded-xl border bg-muted p-2.5 text-left transition hover:bg-accent"
-              >
-                <div className="grid size-9 shrink-0 place-items-center rounded-full bg-lime-soft text-xs font-semibold">
-                  {companyInitials}
-                </div>
-                <div className="min-w-0 flex-1 leading-tight">
-                  <p className="truncate text-sm font-medium">{roleMeta.shortLabel} View</p>
-                  <p className="truncate text-[11px] text-muted-foreground">{roleMeta.label}</p>
-                </div>
-                <MoreVertical className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-60 rounded-2xl p-1.5">
-              <DropdownMenuLabel className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Shield className="size-3.5" />
-                Switch Active Role
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {ROLES.map((r) => {
-                const meta = getRoleMeta(r);
-                const isCurrent = role === r;
-                return (
-                  <DropdownMenuItem
-                    key={r}
-                    onClick={() => handleRoleSwitch(r)}
-                    className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2"
-                  >
-                    <div className="mt-0.5 size-4 shrink-0">
-                      {isCurrent && <Check className="size-4 text-success" />}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium leading-none">{meta.label}</p>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                        {meta.description}
+          {searchedQuery && (
+            <div className="mt-6 rounded-2xl border border-white/10 bg-black/45 p-5">
+              {trackedSale ? (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+                    <div>
+                      <p className="text-xs text-white/55">Order Reference</p>
+                      <p className="font-mono text-lg font-semibold text-lime">
+                        {trackedSale.invoiceNo}
                       </p>
                     </div>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </aside>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-lime/15 px-3 py-1 text-xs font-semibold text-lime">
+                        <CheckCircle2 className="size-3.5" />
+                        Dispatched via {trackedSale.courier || "Sundarban"}
+                      </span>
+                      <span className="rounded-full border border-white/15 px-3 py-1 text-xs text-white/80">
+                        {formatDate(trackedSale.date)}
+                      </span>
+                    </div>
+                  </div>
 
-        {/* Main */}
-        <main className="min-w-0 flex-1">
-          <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-card bg-card/60 px-3 py-2.5 backdrop-blur print:hidden sm:gap-3 sm:px-5 sm:py-3">
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open menu"
-              className="grid size-9 shrink-0 place-items-center rounded-xl border bg-card lg:hidden"
-            >
-              <Menu className="size-4" />
-            </button>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-white/50">Product</p>
+                      <p className="mt-1 flex items-center gap-2 text-sm font-medium text-white">
+                        <Package className="size-4 text-lime" />
+                        {trackedProduct
+                          ? `${trackedProduct.name} (${trackedProduct.code})`
+                          : trackedSale.productId}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-white/50">Quantity</p>
+                      <p className="mt-1 text-sm font-semibold tabular-nums text-white">
+                        {trackedSale.quantity} pcs
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-white/50">
+                        Courier / Tracking
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-white">
+                        {trackedSale.courier || "Sundarban"}
+                        {trackedSale.trackingNo ? ` · ${trackedSale.trackingNo}` : ""}
+                      </p>
+                    </div>
+                  </div>
 
-            <p className="min-w-0 truncate text-sm font-semibold text-foreground sm:hidden">
-              {breadcrumb.label}
-            </p>
-
-            <p className="hidden text-sm text-muted-foreground sm:block">
-              {breadcrumb.group} <span className="mx-1.5">/</span>
-              <span className="font-medium text-foreground">{breadcrumb.label}</span>
-            </p>
-
-            {/* Period selector shown on Dashboard */}
-            {activePage === "dashboard" ? (
-              <div className="order-last flex w-full items-center justify-center gap-1 rounded-full bg-muted p-1 sm:order-none sm:ml-auto sm:w-auto sm:bg-transparent sm:p-0">
-                {(["Today", "Month", "Year"] as const).map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => setPeriod(p)}
-                    className={`flex-1 rounded-full px-3 py-1 text-xs font-medium transition sm:flex-none sm:px-4 sm:py-1.5 sm:text-sm ${
-                      period === p
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="hidden sm:ml-auto sm:block" />
-            )}
-
-            <div className="mx-1 hidden h-6 w-px bg-border sm:block" />
-
-            {/* Alerts button */}
-            <button
-              onClick={() => navigate("notifications")}
-              className={`ml-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:ml-0 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${
-                activePage === "notifications"
-                  ? "border-primary bg-transparent text-foreground"
-                  : "bg-transparent text-foreground hover:bg-accent"
-              }`}
-            >
-              <Bell className="size-3.5 sm:size-4" />
-              <span className="hidden sm:inline">Alerts</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none sm:text-[11px] ${
-                  unreadAlertCount > 0 ? "text-peach" : "text-muted-foreground"
-                }`}
-              >
-                {unreadAlertCount}
-              </span>
-            </button>
-
-            {/* + Stock Out button */}
-            {canCreateStockOut && (
-              <button
-                onClick={() => setNewSaleOpen(true)}
-                className="flex items-center gap-1.5 rounded-full border border-border bg-transparent px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent sm:gap-2 sm:px-5 sm:py-2 sm:text-sm"
-              >
-                <Plus className="size-3.5 sm:size-4" />
-                <span className="hidden sm:inline">Stock Out</span>
-              </button>
-            )}
-
-            {/* Active role avatar */}
-            <div
-              title={`Active Role: ${roleMeta.label}`}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-peach-soft text-[11px] font-semibold ring-2 ring-card sm:size-10 sm:text-sm"
-            >
-              {roleMeta.shortLabel.slice(0, 2).toUpperCase()}
+                  {/* 4-Step Live Progress */}
+                  <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-4">
+                    {[
+                      "Order Confirmed",
+                      "QC & Packed",
+                      `Handed to ${trackedSale.courier || "Courier"}`,
+                      "Live In Transit",
+                    ].map((step, index) => (
+                      <div
+                        key={step}
+                        className="flex items-center gap-2 rounded-xl border border-lime/25 bg-lime/5 px-3 py-2 text-xs text-white/90"
+                      >
+                        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-lime text-[10px] font-bold text-black">
+                          {index + 1}
+                        </span>
+                        <span className="truncate">{step}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-white/70">
+                  No dispatch found matching{" "}
+                  <span className="font-mono text-lime">{searchedQuery}</span>. Please check your
+                  Order Number or call <span className="font-medium text-white">{companyPhone}</span>.
+                </p>
+              )}
             </div>
-          </header>
+          )}
+        </div>
+      </section>
 
-          {/* Active Page Content */}
-          <div key={activePage} className="mt-5 animate-page-enter sm:mt-6">
-            {renderPage()}
+      {/* Live Store & Warehouse Locations Section */}
+      <section id="locations" className="relative z-10 mx-auto max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-lime">
+              <MapPin className="size-3.5" />
+              Live Track Locations
+            </div>
+            <h2 className="mt-2 font-serif text-2xl font-semibold text-white sm:text-3xl lg:text-4xl">
+              Showroom, Dispatch &amp; Warehouse Hubs
+            </h2>
           </div>
-        </main>
-      </div>
+          <a
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeLocation.mapQuery)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-lime hover:underline sm:text-sm"
+          >
+            Open in Google Maps
+            <ExternalLink className="size-3.5" />
+          </a>
+        </div>
 
-      {/* Global Command Palette */}
-      <CommandPalette
-        open={cmdOpen}
-        onOpenChange={setCmdOpen}
-        onNavigate={navigate}
-        onNewSale={() => {
-          if (canCreateStockOut) setNewSaleOpen(true);
-        }}
-      />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Location Cards */}
+          <div className="space-y-3 lg:col-span-5">
+            {locations.map((loc) => {
+              const selected = loc.id === activeLocation.id;
+              return (
+                <button
+                  key={loc.id}
+                  type="button"
+                  onClick={() => setActiveLocationId(loc.id)}
+                  className={`w-full cursor-pointer rounded-2xl border p-5 text-left transition ${
+                    selected
+                      ? "border-lime bg-lime/10 shadow-lg shadow-lime/5"
+                      : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-base font-semibold text-white">{loc.name}</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                        selected ? "bg-lime text-black" : "bg-white/10 text-white/75"
+                      }`}
+                    >
+                      {loc.badge}
+                    </span>
+                  </div>
+                  <p className="mt-2 flex items-start gap-2 text-xs text-white/75">
+                    <MapPin className="mt-0.5 size-3.5 shrink-0 text-lime" />
+                    <span>{loc.address}</span>
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/60">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="size-3 text-lime" />
+                      {loc.hours}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Phone className="size-3 text-lime" />
+                      {loc.phone}
+                    </span>
+                  </div>
+                  <p className="mt-2.5 text-[11px] font-medium text-lime">{loc.status}</p>
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Global Stock Out Dialog */}
-      {canCreateStockOut && (
-        <NewSaleDialog open={newSaleOpen} onOpenChange={setNewSaleOpen} />
-      )}
+          {/* Live Map Preview */}
+          <div className="overflow-hidden rounded-3xl border border-white/15 bg-black/50 lg:col-span-7">
+            <iframe
+              title={activeLocation.name}
+              src={`https://maps.google.com/maps?q=${encodeURIComponent(activeLocation.mapQuery)}&t=&z=14&ie=UTF8&iwloc=&output=embed`}
+              className="h-[340px] w-full border-0 lg:h-full lg:min-h-[420px]"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="border-t border-white/10 bg-black/50">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-xs text-white/60 sm:flex-row sm:px-6 lg:px-8">
+          <p>
+            © {new Date().getFullYear()} {companyName}. All rights reserved.
+          </p>
+          <div className="flex items-center gap-5">
+            <a href={`tel:${companyPhone}`} className="transition hover:text-white">
+              {companyPhone}
+            </a>
+            <Link to="/admin" className="font-medium text-lime hover:underline">
+              Admin Panel
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

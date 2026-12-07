@@ -83,7 +83,16 @@ export function PurchasesPage() {
   const [cnNumber, setCnNumber] = useState('');
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
-  const [quantity, setQuantity] = useState('0');
+  const [inlineQty, setInlineQty] = useState('1');
+  const [selectedItems, setSelectedItems] = useState<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }>
+  >([]);
   const [note, setNote] = useState('');
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
@@ -93,7 +102,8 @@ export function PurchasesPage() {
       setCnNumber('');
       setProductName('');
       setProductCategory('T-Shirt');
-      setQuantity('0');
+      setInlineQty('1');
+      setSelectedItems([]);
       setNote('');
       setNameDropdownOpen(false);
     }
@@ -163,7 +173,10 @@ export function PurchasesPage() {
     };
   }, [filteredPurchases]);
 
-  const qtyNum = Math.max(0, Number(quantity) || 0);
+  const queuedStockInTotal = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.quantity, 0),
+    [selectedItems],
+  );
 
   const filteredGarmentOptions = useMemo(() => {
     const q = productName.trim().toLowerCase();
@@ -198,8 +211,21 @@ export function PurchasesPage() {
   const isDuplicateCn = useMemo(() => {
     const trimmed = cnNumber.trim().toLowerCase();
     if (!trimmed) return false;
-    return state.products.some((p) => p.code.toLowerCase() === trimmed);
-  }, [cnNumber, state.products]);
+    return (
+      state.products.some((p) => p.code.toLowerCase() === trimmed) ||
+      selectedItems.some((item) => item.code.toLowerCase() === trimmed)
+    );
+  }, [cnNumber, state.products, selectedItems]);
+
+  const suggestNextCode = (prefix: string, usedCodes: Set<string>) => {
+    let seq = 1;
+    let candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+    while (usedCodes.has(candidate.toUpperCase())) {
+      seq += 1;
+      candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+    }
+    return candidate;
+  };
 
   const selectGarmentOption = (option: GarmentOption) => {
     setProductName(option.name);
@@ -207,44 +233,135 @@ export function PurchasesPage() {
     setNameDropdownOpen(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedCode = cnNumber.trim().toUpperCase();
+  const handleQueueCurrentProduct = () => {
     const trimmedName = productName.trim();
-
-    if (!trimmedCode || !trimmedName) {
-      toast.error('Please enter a new CN Number and Product Name.');
+    if (!trimmedName) {
+      toast.error('Please select or type a Product Name before ticking.');
       return;
     }
-    if (isDuplicateCn) {
-      toast.error(`CN Number "${trimmedCode}" already exists. Please enter a new CN Number.`);
-      return;
-    }
-    if (qtyNum <= 0) {
+    const parsedQty = Math.floor(Number(inlineQty) || 0);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       toast.error('Stock quantity must be greater than 0.');
       return;
     }
+    const usedCodes = new Set<string>([
+      ...state.products.map((p) => p.code.toUpperCase()),
+      ...selectedItems.map((item) => item.code.toUpperCase()),
+    ]);
+    const rawCode = cnNumber.trim().toUpperCase();
+    if (rawCode && usedCodes.has(rawCode)) {
+      toast.error(`CN Number "${rawCode}" already exists. Please enter a new CN Number.`);
+      return;
+    }
+    const matchedOption = ALL_GARMENT_OPTIONS.find(
+      (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
+    );
+    const resolvedCode = rawCode || suggestNextCode(matchedOption?.codePrefix ?? 'SR', usedCodes);
 
-    const createdProd = addProduct({
-      date: date || todayISO(),
-      code: trimmedCode,
-      name: trimmedName,
-      category: productCategory,
-      unit: 'piece',
-      openingStock: 0,
-      lowStockLimit: 15,
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        id: `${resolvedCode}-${Date.now()}-${prev.length}`,
+        code: resolvedCode,
+        name: trimmedName,
+        category: productCategory,
+        quantity: parsedQty,
+      },
+    ]);
+    setCnNumber('');
+    setProductName('');
+    setInlineQty('1');
+    setNameDropdownOpen(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const usedCodes = new Set<string>([
+      ...state.products.map((p) => p.code.toUpperCase()),
+      ...selectedItems.map((item) => item.code.toUpperCase()),
+    ]);
+
+    const batch: Array<{
+      code: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }> = selectedItems.map((item) => ({
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      quantity: item.quantity,
+    }));
+
+    const trimmedCode = cnNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
+
+    if (trimmedName) {
+      if (batch.length === 0 && !trimmedCode) {
+        toast.error('Please enter a new CN Number and Product Name.');
+        return;
+      }
+      if (trimmedCode && usedCodes.has(trimmedCode)) {
+        toast.error(`CN Number "${trimmedCode}" already exists. Please enter a new CN Number.`);
+        return;
+      }
+      const activeQty = Math.floor(Number(inlineQty) || 0);
+      if (!Number.isFinite(activeQty) || activeQty <= 0) {
+        toast.error('Stock quantity must be greater than 0.');
+        return;
+      }
+      const matchedOption = ALL_GARMENT_OPTIONS.find(
+        (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const resolvedCode =
+        trimmedCode || suggestNextCode(matchedOption?.codePrefix ?? 'SR', usedCodes);
+      usedCodes.add(resolvedCode);
+      batch.push({
+        code: resolvedCode,
+        name: trimmedName,
+        category: productCategory,
+        quantity: activeQty,
+      });
+    } else if (batch.length === 0) {
+      toast.error('Please enter a new CN Number and Product Name.');
+      return;
+    }
+
+    const resolvedDate = date || todayISO();
+    const firstBill = generateNextBillNo(state.purchases);
+    const yearPrefix = firstBill.slice(0, firstBill.lastIndexOf('-') + 1);
+    const startSeq = Number(firstBill.slice(firstBill.lastIndexOf('-') + 1)) || 1;
+    let totalUnitsRecorded = 0;
+
+    batch.forEach((item, idx) => {
+      const createdProd = addProduct({
+        date: resolvedDate,
+        code: item.code,
+        name: item.name,
+        category: item.category,
+        unit: 'piece',
+        openingStock: 0,
+        lowStockLimit: 15,
+      });
+
+      addPurchase({
+        date: resolvedDate,
+        billNo: `${yearPrefix}${String(startSeq + idx).padStart(3, '0')}`,
+        supplierId: suppliers[0]?.id ?? '',
+        productId: createdProd.id,
+        quantity: item.quantity,
+        note: note.trim() || undefined,
+      });
+      totalUnitsRecorded += item.quantity;
     });
 
-    const created = addPurchase({
-      date: date || todayISO(),
-      billNo: generateNextBillNo(state.purchases),
-      supplierId: suppliers[0]?.id ?? '',
-      productId: createdProd.id,
-      quantity: qtyNum,
-      note: note.trim() || undefined,
-    });
-
-    toast.success(`Stock In ${trimmedCode} recorded (+${created.quantity} pcs)`);
+    if (batch.length === 1) {
+      toast.success(`Stock In ${batch[0]!.code} recorded (+${totalUnitsRecorded} pcs)`);
+    } else {
+      toast.success(
+        `Stock In recorded for ${batch.length} products (+${totalUnitsRecorded.toLocaleString('en-IN')} pcs total)`,
+      );
+    }
     setDialogOpen(false);
   };
 
@@ -336,6 +453,29 @@ export function PurchasesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="date"
+                aria-label="Filter stock in by date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
+              />
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                title="Clear date filter"
+                className="inline-flex h-9 items-center gap-1 rounded-full border bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-card hover:text-foreground sm:h-10"
+              >
+                <X className="size-3.5" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
           <Button
             variant="outline"
             onClick={handleExportPDF}
@@ -505,31 +645,6 @@ export function PurchasesPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <div className="relative">
-                <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  type="date"
-                  aria-label="Filter by date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="pl-8 w-[155px] rounded-xl text-xs sm:text-sm"
-                />
-              </div>
-              {dateFilter && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDateFilter('')}
-                  className="h-9 px-2.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5 mr-1" />
-                  Clear
-                </Button>
-              )}
-            </div>
-
             <Select value={supplierFilter} onValueChange={setSupplierFilter}>
               <SelectTrigger className="w-full sm:w-[200px] rounded-xl text-xs sm:text-sm">
                 <SelectValue placeholder="All Suppliers" />
@@ -659,7 +774,9 @@ export function PurchasesPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="in-cn">CN Number *</Label>
+                <Label htmlFor="in-cn">
+                  CN Number {selectedItems.length === 0 ? '*' : '(Optional)'}
+                </Label>
                 <Input
                   id="in-cn"
                   value={cnNumber}
@@ -668,7 +785,7 @@ export function PurchasesPage() {
                   className={`rounded-xl font-mono uppercase ${
                     isDuplicateCn ? 'border-destructive focus-visible:ring-destructive' : ''
                   }`}
-                  required
+                  required={selectedItems.length === 0}
                 />
                 {isDuplicateCn && (
                   <p className="text-[11px] font-medium text-destructive">
@@ -694,9 +811,40 @@ export function PurchasesPage() {
                     }}
                     placeholder="Select or type product name..."
                     autoComplete="off"
-                    className="rounded-xl pr-9"
-                    required
+                    className={`rounded-xl ${productName.trim() ? 'pr-36' : 'pr-9'}`}
+                    required={selectedItems.length === 0}
                   />
+                  {productName.trim() && (
+                    <div className="absolute right-8 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                      <input
+                        type="number"
+                        min={1}
+                        step="1"
+                        aria-label="Stock in product quantity"
+                        value={inlineQty}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onChange={(e) => setInlineQty(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleQueueCurrentProduct();
+                          }
+                        }}
+                        placeholder="Qty"
+                        className="h-6 w-16 rounded-lg border border-input bg-secondary/70 px-1.5 text-center text-xs font-medium tabular-nums text-foreground outline-none focus:border-primary"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Add selected product"
+                        title="Add product to list"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleQueueCurrentProduct}
+                        className="grid h-6 w-6 cursor-pointer place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     aria-label="Toggle product list"
@@ -762,6 +910,43 @@ export function PurchasesPage() {
                     </div>
                   )}
                 </div>
+
+                {selectedItems.length > 0 && (
+                  <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                      <span>Selected Products ({selectedItems.length})</span>
+                      <span className="tabular-nums text-foreground">
+                        Total: {queuedStockInTotal.toLocaleString('en-IN')} pcs
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
+                        >
+                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                            {item.code}
+                          </span>
+                          <span className="font-medium text-foreground">{item.name}</span>
+                          <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
+                            +{item.quantity} pcs
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() =>
+                              setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -807,24 +992,22 @@ export function PurchasesPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <Label htmlFor="in-qty">Stock *</Label>
-                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                <Label htmlFor="in-qty">Stock *</Label>
+                <div
+                  id="in-qty"
+                  className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input bg-secondary/40 px-3 shadow-sm"
+                >
+                  <span className="truncate rounded-full bg-lime-soft px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
                     {productName.trim()
                       ? `${productName.trim()} (${productCategory}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
                       : `${productCategory}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
                   </span>
+                  {selectedItems.length > 0 && (
+                    <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+                      +{queuedStockInTotal.toLocaleString('en-IN')} pcs
+                    </span>
+                  )}
                 </div>
-                <Input
-                  id="in-qty"
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="rounded-xl tabular-nums"
-                  required
-                />
               </div>
 
               <div className="space-y-1.5">
@@ -849,7 +1032,9 @@ export function PurchasesPage() {
                 Cancel
               </Button>
               <Button type="submit" className="rounded-full px-6">
-                Save Stock In
+                {selectedItems.length + (productName.trim() ? 1 : 0) > 1
+                  ? `Save ${selectedItems.length + (productName.trim() ? 1 : 0)} Stock In`
+                  : 'Save Stock In'}
               </Button>
             </DialogFooter>
           </form>

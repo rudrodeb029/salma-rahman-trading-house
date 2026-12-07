@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -131,6 +133,7 @@ export function ProductsPage() {
   const canEdit = canMutate(state.currentRole, 'products');
 
   const [search, setSearch] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ProductCategory>('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
 
@@ -139,6 +142,16 @@ export function ProductsPage() {
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
+  const [inlineQty, setInlineQty] = useState('1');
+  const [selectedItems, setSelectedItems] = useState<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }>
+  >([]);
 
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
 
@@ -162,6 +175,7 @@ export function ProductsPage() {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return state.products.filter((p) => {
+      if (dateFilter && p.date !== dateFilter) return false;
       if (categoryFilter !== 'All' && p.category !== categoryFilter) return false;
       const summary = stockByProductId[p.id];
       const currentStock = summary ? summary.currentStock : p.openingStock;
@@ -175,11 +189,20 @@ export function ProductsPage() {
         (p.date?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [state.products, stockByProductId, search, categoryFilter, lowStockOnly]);
+  }, [state.products, stockByProductId, search, dateFilter, categoryFilter, lowStockOnly]);
 
-  const suggestNextCode = (prefix = 'SR'): string => {
-    const nextNum = state.products.length + 1;
-    return `${prefix}-${String(nextNum).padStart(3, '0')}`;
+  const suggestNextCode = (prefix = 'SR', extraUsed?: Set<string>): string => {
+    const used = new Set<string>(state.products.map((p) => p.code.toUpperCase()));
+    if (extraUsed) {
+      for (const c of extraUsed) used.add(c.toUpperCase());
+    }
+    let nextNum = state.products.length + 1;
+    let candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+    while (used.has(candidate.toUpperCase())) {
+      nextNum += 1;
+      candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+    }
+    return candidate;
   };
 
   const openAddDialog = () => {
@@ -191,6 +214,8 @@ export function ProductsPage() {
     });
     setFormError(null);
     setNameDropdownOpen(false);
+    setInlineQty('1');
+    setSelectedItems([]);
     setDialogOpen(true);
   };
 
@@ -207,6 +232,8 @@ export function ProductsPage() {
     });
     setFormError(null);
     setNameDropdownOpen(false);
+    setInlineQty('1');
+    setSelectedItems([]);
     setDialogOpen(true);
   };
 
@@ -225,12 +252,58 @@ export function ProductsPage() {
   }, [form.name]);
 
   const selectGarmentOption = (option: GarmentOption) => {
+    const queuedCodes = new Set(selectedItems.map((item) => item.code.toUpperCase()));
     setForm((prev) => ({
       ...prev,
       name: option.name,
       category: option.category,
-      code: editingProduct ? prev.code : suggestNextCode(option.codePrefix),
+      code: editingProduct ? prev.code : suggestNextCode(option.codePrefix, queuedCodes),
     }));
+    setNameDropdownOpen(false);
+  };
+
+  const handleQueueCurrentProduct = () => {
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
+      setFormError('Please select or type a product name before ticking.');
+      return;
+    }
+    const parsedQty = Number(inlineQty);
+    if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+      setFormError('Quantity must be a valid non-negative number.');
+      return;
+    }
+    const qty = Math.floor(parsedQty);
+    const usedCodes = new Set<string>([
+      ...state.products.map((p) => p.code.toUpperCase()),
+      ...selectedItems.map((item) => item.code.toUpperCase()),
+    ]);
+    const matchedOption = ALL_GARMENT_OPTIONS.find(
+      (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
+    );
+    const prefix = matchedOption?.codePrefix ?? 'SR';
+    const rawCode = form.code.trim().toUpperCase();
+    const resolvedCode =
+      rawCode && !usedCodes.has(rawCode) ? rawCode : suggestNextCode(prefix, usedCodes);
+
+    usedCodes.add(resolvedCode);
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        id: `${resolvedCode}-${Date.now()}-${prev.length}`,
+        code: resolvedCode,
+        name: trimmedName,
+        category: form.category,
+        quantity: qty,
+      },
+    ]);
+    setForm((prev) => ({
+      ...prev,
+      name: '',
+      code: suggestNextCode('TS', usedCodes),
+    }));
+    setInlineQty('1');
+    setFormError(null);
     setNameDropdownOpen(false);
   };
 
@@ -252,55 +325,133 @@ export function ProductsPage() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const code = form.code.trim().toUpperCase();
-    const name = form.name.trim();
-
-    if (!code || !name) {
-      setFormError('CN Number and product name are required.');
-      return;
-    }
-
-    const duplicateCode = state.products.some(
-      (p) => p.code.toLowerCase() === code.toLowerCase() && p.id !== editingProduct?.id,
-    );
-    if (duplicateCode) {
-      setFormError(`CN Number "${code}" already exists. Use a unique CN Number.`);
-      return;
-    }
-
     const lowStockLimit = Number(form.lowStockLimit);
-    const openingStock = Number(form.openingStock);
 
-    if (
-      !Number.isFinite(lowStockLimit) ||
-      lowStockLimit < 0 ||
-      !Number.isFinite(openingStock) ||
-      openingStock < 0
-    ) {
-      setFormError('Stock and low stock limit must be valid non-negative numbers.');
+    if (!Number.isFinite(lowStockLimit) || lowStockLimit < 0) {
+      setFormError('Low stock limit must be a valid non-negative number.');
       return;
     }
-
-    const payload: Omit<Product, 'id'> = {
-      date: form.date || todayISO(),
-      code,
-      name,
-      category: form.category,
-      unit: 'piece',
-      lowStockLimit,
-      openingStock,
-    };
 
     if (editingProduct) {
-      updateProduct(editingProduct.id, payload);
+      const code = form.code.trim().toUpperCase();
+      const name = form.name.trim();
+      const openingStock = Number(form.openingStock);
+
+      if (!code || !name) {
+        setFormError('CN Number and product name are required.');
+        return;
+      }
+
+      const duplicateCode = state.products.some(
+        (p) => p.code.toLowerCase() === code.toLowerCase() && p.id !== editingProduct.id,
+      );
+      if (duplicateCode) {
+        setFormError(`CN Number "${code}" already exists. Use a unique CN Number.`);
+        return;
+      }
+
+      if (!Number.isFinite(openingStock) || openingStock < 0) {
+        setFormError('Stock must be a valid non-negative number.');
+        return;
+      }
+
+      updateProduct(editingProduct.id, {
+        date: form.date || todayISO(),
+        code,
+        name,
+        category: form.category,
+        unit: 'piece',
+        lowStockLimit,
+        openingStock,
+      });
       toast.success(`Updated CN ${code} (${name})`);
+      setDialogOpen(false);
+      setEditingProduct(null);
+      return;
+    }
+
+    // Create mode: support multiple queued products + optional active input
+    const usedCodes = new Set<string>(state.products.map((p) => p.code.toUpperCase()));
+    const batch: Array<{
+      code: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }> = [];
+
+    for (const item of selectedItems) {
+      let resolvedCode = item.code.trim().toUpperCase();
+      if (!resolvedCode || usedCodes.has(resolvedCode)) {
+        const opt = ALL_GARMENT_OPTIONS.find(
+          (o) => o.name.toLowerCase() === item.name.toLowerCase(),
+        );
+        resolvedCode = suggestNextCode(opt?.codePrefix ?? 'SR', usedCodes);
+      }
+      usedCodes.add(resolvedCode);
+      batch.push({
+        code: resolvedCode,
+        name: item.name,
+        category: item.category,
+        quantity: Math.max(0, Math.floor(item.quantity)),
+      });
+    }
+
+    const activeName = form.name.trim();
+    if (activeName) {
+      const activeCode = form.code.trim().toUpperCase();
+      if (batch.length === 0 && activeCode && usedCodes.has(activeCode)) {
+        setFormError(`CN Number "${activeCode}" already exists. Use a unique CN Number.`);
+        return;
+      }
+      const stockNum = Number(inlineQty) || 0;
+      if (!Number.isFinite(stockNum) || stockNum < 0) {
+        setFormError('Stock must be a valid non-negative number.');
+        return;
+      }
+      const opt = ALL_GARMENT_OPTIONS.find(
+        (o) => o.name.toLowerCase() === activeName.toLowerCase(),
+      );
+      const resolvedCode =
+        activeCode && !usedCodes.has(activeCode)
+          ? activeCode
+          : suggestNextCode(opt?.codePrefix ?? 'SR', usedCodes);
+      usedCodes.add(resolvedCode);
+      batch.push({
+        code: resolvedCode,
+        name: activeName,
+        category: form.category,
+        quantity: Math.max(0, Math.floor(stockNum)),
+      });
+    }
+
+    if (batch.length === 0) {
+      setFormError('Please select or enter at least one product.');
+      return;
+    }
+
+    const resolvedDate = form.date || todayISO();
+    for (const item of batch) {
+      addProduct({
+        date: resolvedDate,
+        code: item.code,
+        name: item.name,
+        category: item.category,
+        unit: 'piece',
+        lowStockLimit,
+        openingStock: item.quantity,
+      });
+    }
+
+    if (batch.length === 1) {
+      toast.success(`Added CN ${batch[0]!.code} (${batch[0]!.name})`);
     } else {
-      addProduct(payload);
-      toast.success(`Added CN ${code} (${name})`);
+      const totalQty = batch.reduce((sum, i) => sum + i.quantity, 0);
+      toast.success(`Added ${batch.length} products (${totalQty.toLocaleString('en-IN')} pcs total)`);
     }
 
     setDialogOpen(false);
     setEditingProduct(null);
+    setSelectedItems([]);
   };
 
   const confirmDelete = () => {
@@ -342,9 +493,13 @@ export function ProductsPage() {
     });
 
     exportToPDF({
-      filename: `products-catalog-${todayISO()}`,
-      title: 'Products & Stock Catalog',
-      subtitle: `${rows.length} garment product(s) tracked by CN Number`,
+      filename: dateFilter ? `products-catalog-${dateFilter}` : `products-catalog-${todayISO()}`,
+      title: dateFilter
+        ? `Products & Stock Catalog — ${formatDate(dateFilter)}`
+        : 'Products & Stock Catalog',
+      subtitle: dateFilter
+        ? `${rows.length} garment product(s) dated ${formatDate(dateFilter)}`
+        : `${rows.length} garment product(s) tracked by CN Number`,
       headers,
       rows,
       company: state.company,
@@ -384,6 +539,29 @@ export function ProductsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="date"
+                aria-label="Filter products by date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
+              />
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                title="Clear date filter"
+                className="inline-flex h-9 items-center gap-1 rounded-full border bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-card hover:text-foreground sm:h-10"
+              >
+                <X className="size-3.5" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
           <Button
             variant="outline"
             onClick={handleExportPDF}
@@ -729,7 +907,7 @@ export function ProductsPage() {
                   onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
                   placeholder="e.g. TS-017"
                   className="rounded-xl font-mono uppercase"
-                  required
+                  required={editingProduct !== null || selectedItems.length === 0}
                 />
               </div>
 
@@ -750,9 +928,42 @@ export function ProductsPage() {
                     }}
                     placeholder="Select or type product name..."
                     autoComplete="off"
-                    className="rounded-xl pr-9"
-                    required
+                    className={`rounded-xl ${
+                      !editingProduct && form.name.trim() ? 'pr-36' : 'pr-9'
+                    }`}
+                    required={editingProduct !== null || selectedItems.length === 0}
                   />
+                  {!editingProduct && form.name.trim() && (
+                    <div className="absolute right-8 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        aria-label="Product quantity"
+                        value={inlineQty}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onChange={(e) => setInlineQty(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleQueueCurrentProduct();
+                          }
+                        }}
+                        placeholder="Qty"
+                        className="h-6 w-16 rounded-lg border border-input bg-secondary/70 px-1.5 text-center text-xs font-medium tabular-nums text-foreground outline-none focus:border-primary"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Add selected product"
+                        title="Add product to list"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleQueueCurrentProduct}
+                        className="grid h-6 w-6 cursor-pointer place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     aria-label="Toggle product list"
@@ -818,6 +1029,49 @@ export function ProductsPage() {
                     </div>
                   )}
                 </div>
+
+                {!editingProduct && selectedItems.length > 0 && (
+                  <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                      <span>
+                        Selected Products ({selectedItems.length})
+                      </span>
+                      <span className="tabular-nums text-foreground">
+                        Total:{' '}
+                        {selectedItems
+                          .reduce((sum, item) => sum + item.quantity, 0)
+                          .toLocaleString('en-IN')}{' '}
+                        pcs
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
+                        >
+                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                            {item.code}
+                          </span>
+                          <span className="font-medium text-foreground">{item.name}</span>
+                          <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
+                            {item.quantity} pcs
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() =>
+                              setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -865,24 +1119,45 @@ export function ProductsPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <Label htmlFor="sku-opening">Stock *</Label>
-                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
-                    {form.name.trim()
-                      ? `${form.name.trim()} (${form.category}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
-                      : `${form.category}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
-                  </span>
-                </div>
-                <Input
-                  id="sku-opening"
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={form.openingStock}
-                  onChange={(e) => setForm((f) => ({ ...f, openingStock: e.target.value }))}
-                  className="rounded-xl tabular-nums"
-                  required
-                />
+                <Label htmlFor="sku-opening">Stock *</Label>
+                {editingProduct ? (
+                  <div className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 shadow-sm focus-within:ring-1 focus-within:ring-ring">
+                    <input
+                      id="sku-opening"
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={form.openingStock}
+                      onChange={(e) => setForm((f) => ({ ...f, openingStock: e.target.value }))}
+                      className="w-full min-w-[48px] bg-transparent text-sm tabular-nums outline-none"
+                      required
+                    />
+                    <span className="shrink-0 rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                      {form.name.trim()
+                        ? `${form.name.trim()} (${form.category}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
+                        : `${form.category}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                    id="sku-opening"
+                    className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input bg-secondary/40 px-3 shadow-sm"
+                  >
+                    <span className="rounded-full bg-lime-soft px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                      {form.name.trim()
+                        ? `${form.name.trim()} (${form.category}): ${selectedProductStock.productTotal.toLocaleString('en-IN')} pcs`
+                        : `${form.category}: ${selectedProductStock.categoryTotal.toLocaleString('en-IN')} pcs`}
+                    </span>
+                    {selectedItems.length > 0 && (
+                      <span className="text-xs font-semibold tabular-nums text-foreground">
+                        +{selectedItems
+                          .reduce((sum, item) => sum + item.quantity, 0)
+                          .toLocaleString('en-IN')}{' '}
+                        pcs
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -910,7 +1185,13 @@ export function ProductsPage() {
                 Cancel
               </Button>
               <Button type="submit" className="rounded-full px-6">
-                {editingProduct ? 'Save Changes' : 'Create Product'}
+                {editingProduct
+                  ? 'Save Changes'
+                  : selectedItems.length > 0
+                    ? `Create ${selectedItems.length + (form.name.trim() ? 1 : 0)} Product${
+                        selectedItems.length + (form.name.trim() ? 1 : 0) > 1 ? 's' : ''
+                      }`
+                    : 'Create Product'}
               </Button>
             </DialogFooter>
           </form>

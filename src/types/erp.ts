@@ -1,15 +1,15 @@
-export type Role = 'owner' | 'manager' | 'salesperson';
+export type Role = 'owner';
 
 export type PageId =
   | 'dashboard'
   | 'notifications'
   | 'products'
   | 'stock'
+  | 'damages'
   | 'sales'
   | 'purchases'
   | 'returns'
-  | 'customers'
-  | 'suppliers'
+  | 'exchanges'
   | 'reports'
   | 'settings';
 

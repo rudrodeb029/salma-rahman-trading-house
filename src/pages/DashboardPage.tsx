@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { ArrowDown, ArrowUp, TrendingDown, TrendingUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Calendar, TrendingDown, TrendingUp, X } from "lucide-react";
 import { toast } from "sonner";
-import { calcBestMovingProducts, calcStockPeriodSummary } from "@/lib/calculations";
+import { calcStockPeriodSummary } from "@/lib/calculations";
 import { exportToPDF, formatDate, todayISO } from "@/lib/format";
 import { canAccessPage } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
@@ -101,16 +101,37 @@ function getShortCode(code: string, name: string): string {
 
 export function DashboardPage({
   period,
+  selectedDate,
+  onSelectDate,
   onNavigate,
 }: {
   period: "Today" | "Month" | "Year";
+  selectedDate: string;
+  onSelectDate: (date: string) => void;
   onNavigate: (page: PageId) => void;
 }) {
   const { state, stockTotals, stockByProductId } = useErp();
   const role = state.currentRole;
 
   const refDate = useMemo(() => todayISO(), []);
-  const periodInfo = useMemo(() => getPeriodRange(period, refDate), [period, refDate]);
+  const anchorDate = selectedDate || refDate;
+  const periodInfo = useMemo(() => {
+    if (selectedDate) {
+      const [yStr, mStr, dStr] = selectedDate.split("-");
+      const prevObj = new Date(
+        Number(yStr) || 2026,
+        (Number(mStr) || 1) - 1,
+        (Number(dStr) || 1) - 1,
+      );
+      const prevIso = `${prevObj.getFullYear()}-${String(prevObj.getMonth() + 1).padStart(2, "0")}-${String(prevObj.getDate()).padStart(2, "0")}`;
+      return {
+        current: { from: selectedDate, to: selectedDate },
+        previous: { from: prevIso, to: prevIso },
+        subtitle: `Selected Date · ${formatDate(selectedDate)} · compared with previous day · all quantities in pcs`,
+      };
+    }
+    return getPeriodRange(period, refDate);
+  }, [period, refDate, selectedDate]);
 
   const periodSummary = useMemo(
     () => calcStockPeriodSummary(state, periodInfo.current),
@@ -121,17 +142,49 @@ export function DashboardPage({
     [state, periodInfo.previous],
   );
 
-  const topMoving = useMemo(() => {
-    return calcBestMovingProducts(state, periodInfo.current).slice(0, 8);
-  }, [state, periodInfo.current]);
+  const stockOutByType = useMemo(() => {
+    const productKeyById = new Map<string, string>();
+    const byType = new Map<
+      string,
+      { name: string; code: string; unitsOut: number }
+    >();
+
+    for (const p of state.products) {
+      const displayName = p.name.trim();
+      const key = displayName.toLowerCase();
+      productKeyById.set(p.id, key);
+      if (!byType.has(key)) {
+        byType.set(key, { name: displayName, code: p.code, unitsOut: 0 });
+      }
+    }
+
+    const periodSales = state.sales.filter(
+      (s) =>
+        (!periodInfo.current.from || s.date >= periodInfo.current.from) &&
+        (!periodInfo.current.to || s.date <= periodInfo.current.to),
+    );
+
+    for (const s of periodSales) {
+      const key = productKeyById.get(s.productId);
+      if (!key) continue;
+      const entry = byType.get(key);
+      if (entry) {
+        entry.unitsOut += s.quantity;
+      }
+    }
+
+    return Array.from(byType.values()).sort(
+      (a, b) => b.unitsOut - a.unitsOut || a.name.localeCompare(b.name),
+    );
+  }, [state.products, state.sales, periodInfo.current]);
 
   const totalTopMovingPcs = useMemo(
-    () => topMoving.reduce((sum, item) => sum + item.netUnitsOut, 0),
-    [topMoving],
+    () => stockOutByType.reduce((sum, item) => sum + item.unitsOut, 0),
+    [stockOutByType],
   );
   const maxTopMoving = useMemo(
-    () => Math.max(1, ...topMoving.map((b) => b.netUnitsOut)),
-    [topMoving],
+    () => Math.max(1, ...stockOutByType.map((b) => b.unitsOut)),
+    [stockOutByType],
   );
 
   // Stock Mix by Category Donut (T-Shirt, Shirt, Pant)
@@ -158,25 +211,70 @@ export function DashboardPage({
     }));
   }, [state.products, stockByProductId]);
 
-  // Weekly Stock Out trend (last 6 weeks up to refDate, pure pcs)
+  // Weekly Stock Out trend — adapts to selectedDate / Today / Month / Year
   const weeklyStockOut = useMemo(() => {
-    const [yStr, mStr, dStr] = refDate.split("-");
-    const end = new Date(Number(yStr) || 2026, (Number(mStr) || 11) - 1, Number(dStr) || 25);
-    const buckets: Array<{ label: string; from: string; to: string; value: number }> = [];
+    const [yStr, mStr, dStr] = anchorDate.split("-");
+    const baseYear = Number(yStr) || 2026;
+    const baseMonth = (Number(mStr) || 12) - 1;
+    const baseDay = Number(dStr) || 1;
+    const end = new Date(baseYear, baseMonth, baseDay);
+    const fmt = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
-    for (let i = 5; i >= 0; i--) {
-      const bEnd = new Date(end);
-      bEnd.setDate(end.getDate() - i * 7);
-      const bStart = new Date(bEnd);
-      bStart.setDate(bEnd.getDate() - 6);
-      const fmt = (dt: Date) =>
-        `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-      buckets.push({
-        label: `W${6 - i}`,
-        from: fmt(bStart),
-        to: fmt(bEnd),
-        value: 0,
-      });
+    const buckets: Array<{ label: string; from: string; to: string; value: number }> = [];
+    let avgLabel = "Avg / week";
+
+    if (selectedDate || period === "Today") {
+      avgLabel = "Avg / day";
+      for (let i = 6; i >= 0; i--) {
+        const day = new Date(end);
+        day.setDate(end.getDate() - i);
+        const iso = fmt(day);
+        buckets.push({
+          label: `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}`,
+          from: iso,
+          to: iso,
+          value: 0,
+        });
+      }
+    } else if (period === "Year") {
+      avgLabel = "Avg / 2 mo";
+      const biMonths = [
+        ["J-F", "01-01", "02-29"],
+        ["M-A", "03-01", "04-30"],
+        ["M-J", "05-01", "06-30"],
+        ["J-A", "07-01", "08-31"],
+        ["S-O", "09-01", "10-31"],
+        ["N-D", "11-01", "12-31"],
+      ] as const;
+      for (const [label, s, e] of biMonths) {
+        buckets.push({
+          label,
+          from: `${baseYear}-${s}`,
+          to: `${baseYear}-${e}`,
+          value: 0,
+        });
+      }
+    } else {
+      // Month: 5 weeks within anchorDate's month
+      const mm = String(baseMonth + 1).padStart(2, "0");
+      const lastDay = new Date(baseYear, baseMonth + 1, 0).getDate();
+      const weekRanges: Array<[string, number, number]> = [
+        ["W1", 1, 7],
+        ["W2", 8, 14],
+        ["W3", 15, 21],
+        ["W4", 22, 28],
+        ["W5", 29, lastDay],
+      ];
+      for (const [label, sDay, eDay] of weekRanges) {
+        if (sDay > lastDay) continue;
+        buckets.push({
+          label,
+          from: `${baseYear}-${mm}-${String(sDay).padStart(2, "0")}`,
+          to: `${baseYear}-${mm}-${String(Math.min(eDay, lastDay)).padStart(2, "0")}`,
+          value: 0,
+        });
+      }
     }
 
     for (const sale of state.sales) {
@@ -193,7 +291,7 @@ export function DashboardPage({
     const maxVal = Math.max(20, Math.ceil(Math.max(...values, 1) / 25) * 25);
     const minVal = Math.min(...values);
     const peakVal = Math.max(...values);
-    const avgVal = Math.round(total / buckets.length);
+    const avgVal = Math.round(total / Math.max(1, buckets.length));
     const minIdx = buckets.findIndex((b) => b.value === minVal);
     const peakIdx = buckets.findIndex((b) => b.value === peakVal);
     const lastTwo = buckets.slice(-2);
@@ -213,47 +311,89 @@ export function DashboardPage({
       ],
       lowest: { val: minVal, label: buckets[minIdx]?.label ?? "W1" },
       average: avgVal,
-      highest: { val: peakVal, label: buckets[peakIdx]?.label ?? "W6" },
+      avgLabel,
+      highest: { val: peakVal, label: buckets[peakIdx]?.label ?? "W5" },
       delta,
     };
-  }, [state.sales, refDate]);
+  }, [state.sales, anchorDate, period, selectedDate]);
 
-  // Monthly Stock In trend (last 6 months ending at refDate's month, pure pcs)
+  // Monthly Stock In trend — adapts to selectedDate / Today / Month / Year
   const monthlyStockIn = useMemo(() => {
-    const [yStr, mStr] = refDate.split("-");
+    const [yStr, mStr, dStr] = anchorDate.split("-");
     const baseYear = Number(yStr) || 2026;
-    const baseMonth = (Number(mStr) || 11) - 1;
+    const baseMonth = (Number(mStr) || 12) - 1;
+    const baseDay = Number(dStr) || 1;
+    const end = new Date(baseYear, baseMonth, baseDay);
+    const fmt = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
-    const months: Array<{ key: string; label: string; value: number }> = [];
-    for (let i = 5; i >= 0; i--) {
-      const dt = new Date(baseYear, baseMonth - i, 1);
-      const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
-      months.push({ key, label: SHORT_MONTHS[dt.getMonth()] ?? key, value: 0 });
+    const buckets: Array<{ label: string; from: string; to: string; value: number }> = [];
+    let footerLabel = "6-month received";
+
+    if (selectedDate || period === "Today") {
+      footerLabel = "7-day received";
+      for (let i = 6; i >= 0; i--) {
+        const day = new Date(end);
+        day.setDate(end.getDate() - i);
+        const iso = fmt(day);
+        buckets.push({
+          label: `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}`,
+          from: iso,
+          to: iso,
+          value: 0,
+        });
+      }
+    } else if (period === "Year") {
+      footerLabel = `${baseYear} total received`;
+      for (let m = 0; m < 12; m++) {
+        const mm = String(m + 1).padStart(2, "0");
+        buckets.push({
+          label: SHORT_MONTHS[m] ?? mm,
+          from: `${baseYear}-${mm}-01`,
+          to: `${baseYear}-${mm}-31`,
+          value: 0,
+        });
+      }
+    } else {
+      for (let i = 5; i >= 0; i--) {
+        const dt = new Date(baseYear, baseMonth - i, 1);
+        const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+        buckets.push({
+          label: SHORT_MONTHS[dt.getMonth()] ?? ym,
+          from: `${ym}-01`,
+          to: `${ym}-31`,
+          value: 0,
+        });
+      }
     }
 
     for (const pur of state.purchases) {
-      const ym = pur.date.slice(0, 7);
-      const bucket = months.find((m) => m.key === ym);
-      if (bucket) bucket.value += pur.quantity;
+      for (const b of buckets) {
+        if (pur.date >= b.from && pur.date <= b.to) {
+          b.value += pur.quantity;
+          break;
+        }
+      }
     }
 
-    const total = months.reduce((s, m) => s + m.value, 0);
-    const values = months.map((m) => m.value);
+    const total = buckets.reduce((s, b) => s + b.value, 0);
+    const values = buckets.map((b) => b.value);
     const maxVal = Math.max(30, Math.ceil(Math.max(...values, 1) / 30) * 30);
-    const latest = months[months.length - 1]?.value ?? 0;
-    const prev = months[months.length - 2]?.value ?? 0;
+    const latest = buckets[buckets.length - 1]?.value ?? 0;
+    const prev = buckets[buckets.length - 2]?.value ?? 0;
     const delta = formatDeltaPct(latest, prev);
 
     return {
       total,
       latest,
+      footerLabel,
       values,
-      labels: months.map((m) => m.label),
+      labels: buckets.map((b) => b.label),
       maxVal,
       ticks: [0, Math.round(maxVal / 3), Math.round((maxVal * 2) / 3), maxVal],
       delta,
     };
-  }, [state.purchases, refDate]);
+  }, [state.purchases, anchorDate, period, selectedDate]);
 
   const productStockMovement = useMemo(() => {
     const byName = new Map<
@@ -323,9 +463,86 @@ export function DashboardPage({
     [productStockMovement],
   );
 
+  // Per-product-type Damaged, Customer Returns & Exchange quantities for Row 2b
+  const {
+    productDamageRows,
+    totalProductDamages,
+    productReturnRows,
+    totalProductReturns,
+    productExchangeRows,
+    totalProductExchanges,
+  } = useMemo(() => {
+    const productNameById = new Map<string, string>();
+    const damageByName = new Map<string, number>();
+    const returnByName = new Map<string, number>();
+    const exchangeByName = new Map<string, number>();
+    const displayNames = new Map<string, string>();
+
+    for (const product of state.products) {
+      const displayName = product.name.trim() || product.code;
+      const key = displayName.toLowerCase();
+      productNameById.set(product.id, key);
+      if (!displayNames.has(key)) displayNames.set(key, displayName);
+      if (!damageByName.has(key)) damageByName.set(key, 0);
+      if (!returnByName.has(key)) returnByName.set(key, 0);
+      if (!exchangeByName.has(key)) exchangeByName.set(key, 0);
+    }
+
+    let dmgTotal = 0;
+    let retTotal = 0;
+    let excTotal = 0;
+
+    const withinCurrentPeriod = (d: string) =>
+      (!periodInfo.current.from || d >= periodInfo.current.from) &&
+      (!periodInfo.current.to || d <= periodInfo.current.to);
+
+    for (const d of state.damages) {
+      if (!withinCurrentPeriod(d.date)) continue;
+      const key = productNameById.get(d.productId);
+      if (!key) continue;
+      damageByName.set(key, (damageByName.get(key) ?? 0) + d.quantity);
+      dmgTotal += d.quantity;
+    }
+
+    for (const r of state.returns) {
+      if (r.type !== "sales_return") continue;
+      if (!withinCurrentPeriod(r.date)) continue;
+      const key = productNameById.get(r.productId);
+      if (!key) continue;
+      if (r.reason.startsWith("[Exchange")) {
+        exchangeByName.set(key, (exchangeByName.get(key) ?? 0) + r.quantity);
+        excTotal += r.quantity;
+      } else {
+        returnByName.set(key, (returnByName.get(key) ?? 0) + r.quantity);
+        retTotal += r.quantity;
+      }
+    }
+
+    const toSortedRows = (map: Map<string, number>) =>
+      Array.from(map.entries())
+        .map(([key, value]) => ({
+          name: displayNames.get(key) ?? key,
+          value,
+        }))
+        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+
+    return {
+      productDamageRows: toSortedRows(damageByName),
+      totalProductDamages: dmgTotal,
+      productReturnRows: toSortedRows(returnByName),
+      totalProductReturns: retTotal,
+      productExchangeRows: toSortedRows(exchangeByName),
+      totalProductExchanges: excTotal,
+    };
+  }, [state.products, state.damages, state.returns, periodInfo.current]);
+
   const kpiCards = useMemo(() => {
     const inDelta = formatDeltaPct(periodSummary.stockIn, prevSummary.stockIn);
     const outDelta = formatDeltaPct(periodSummary.stockOut, prevSummary.stockOut);
+    const returnsBreakdown =
+      totalProductExchanges > 0
+        ? `${totalProductReturns.toLocaleString("en-IN")} return · ${totalProductExchanges.toLocaleString("en-IN")} exchange`
+        : "Added to stock";
 
     return [
       {
@@ -347,9 +564,9 @@ export function DashboardPage({
         positive: outDelta.positive,
       },
       {
-        label: "Returns",
+        label: "Returns & Exchanges",
         value: `+${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`,
-        delta: "Added to stock",
+        delta: returnsBreakdown,
         positive: true,
       },
       {
@@ -359,17 +576,19 @@ export function DashboardPage({
         positive: periodSummary.damaged === 0,
       },
     ];
-  }, [stockTotals, periodSummary, prevSummary]);
+  }, [stockTotals, periodSummary, prevSummary, totalProductReturns, totalProductExchanges]);
 
   const handleExportReport = () => {
+    const reportLabel = selectedDate ? formatDate(selectedDate) : period;
+    const reportSlug = selectedDate || `${period.toLowerCase()}-${refDate}`;
     const rows: (string | number)[][] = [
-      ["Period", period],
+      ["Period", selectedDate ? `Selected Date (${formatDate(selectedDate)})` : period],
       ["Date Range", `${periodInfo.current.from ?? ""} to ${periodInfo.current.to ?? ""}`],
       ["Total Products", stockTotals.totalSkus],
       ["Current Stock in Hand", `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`],
       ["Period Stock In", `${periodSummary.stockIn.toLocaleString("en-IN")} pcs`],
       ["Period Stock Out", `${periodSummary.stockOut.toLocaleString("en-IN")} pcs`],
-      ["Period Customer Returns", `${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`],
+      ["Period Customer Returns (incl. Exchanges)", `${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`],
       ["Period Supplier Returns", `${periodSummary.supplierReturns.toLocaleString("en-IN")} pcs`],
       ["Period Damaged / Lost", `${periodSummary.damaged.toLocaleString("en-IN")} pcs`],
       ["Period Net Movement", `${periodSummary.netMovement >= 0 ? "+" : ""}${periodSummary.netMovement.toLocaleString("en-IN")} pcs`],
@@ -378,8 +597,8 @@ export function DashboardPage({
     ];
 
     exportToPDF({
-      filename: `stock-overview-${period.toLowerCase()}-${refDate}`,
-      title: `Stock Overview — ${period} Summary`,
+      filename: `stock-overview-${reportSlug}`,
+      title: `Stock Overview — ${reportLabel} Summary`,
       subtitle: periodInfo.subtitle,
       headers: ["Inventory Metric", "Quantity"],
       rows,
@@ -387,7 +606,7 @@ export function DashboardPage({
       summary: kpiCards.map((k) => ({ label: k.label, value: k.value })),
       orientation: "portrait",
     });
-    toast.success(`Opened ${period} Stock Overview PDF`);
+    toast.success(`Opened ${reportLabel} Stock Overview PDF`);
   };
 
   return (
@@ -400,6 +619,29 @@ export function DashboardPage({
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{periodInfo.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="date"
+                aria-label="Filter dashboard by date"
+                value={selectedDate}
+                onChange={(e) => onSelectDate(e.target.value)}
+                className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
+              />
+            </div>
+            {selectedDate && (
+              <button
+                type="button"
+                onClick={() => onSelectDate("")}
+                title="Clear date filter"
+                className="inline-flex h-9 items-center gap-1 rounded-full border bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-card hover:text-foreground sm:h-10"
+              >
+                <X className="size-3.5" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
           {canAccessPage(role, "reports") && (
             <button
               onClick={() => onNavigate("reports")}
@@ -443,45 +685,48 @@ export function DashboardPage({
         ))}
       </div>
 
-      {/* Row 2: Top Moving Products & Stock Mix by Category */}
+      {/* Row 2: Stock Out by Product Type & Stock Mix by Category */}
       <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 xl:grid-cols-[1.7fr_1fr]">
         {/* Bar chart */}
         <section className="card-surface min-w-0 p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold tracking-tight sm:text-lg">
-              Top Moving Products
+              Stock Out
             </h2>
             <span className="rounded-full bg-lime-soft px-2.5 py-1 text-xs font-medium tabular-nums sm:px-3 sm:text-sm">
               Total {totalTopMovingPcs.toLocaleString("en-IN")} pcs
             </span>
           </div>
 
-          {topMoving.length === 0 ? (
+          {stockOutByType.length === 0 ? (
             <div className="mt-5 flex h-48 flex-col items-center justify-center rounded-2xl bg-muted/60 p-6 text-center sm:mt-6 sm:h-56">
-              <p className="text-sm font-medium">No stock dispatched for this period</p>
+              <p className="text-sm font-medium">No products configured</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Switch to Month or Year, or record a Stock Out to see live product movement.
+                Add products or record a Stock Out to see per-product stock out quantities.
               </p>
             </div>
           ) : (
             <>
               <div
-                className="mt-5 grid h-44 items-end gap-1 sm:mt-6 sm:h-64 sm:gap-4"
-                style={{ gridTemplateColumns: `repeat(${topMoving.length}, minmax(0, 1fr))` }}
+                className="mt-5 grid h-44 items-end gap-1.5 sm:mt-6 sm:h-64 sm:gap-4"
+                style={{ gridTemplateColumns: `repeat(${stockOutByType.length}, minmax(0, 1fr))` }}
               >
-                {topMoving.map((p, i) => {
-                  const pct = Math.max(12, Math.round((p.netUnitsOut / maxTopMoving) * 85));
+                {stockOutByType.map((p, i) => {
+                  const pct =
+                    p.unitsOut <= 0
+                      ? 6
+                      : Math.max(12, Math.round((p.unitsOut / maxTopMoving) * 85));
                   return (
                     <div
-                      key={p.productId}
+                      key={p.name}
                       className="flex h-full flex-col items-center justify-end"
-                      title={`${p.name} (${p.code}) — ${p.netUnitsOut} pcs net out`}
+                      title={`${p.name} — ${p.unitsOut.toLocaleString("en-IN")} pcs Stock Out`}
                     >
-                      <span className="mb-1 text-[10px] tabular-nums text-muted-foreground sm:mb-1.5 sm:text-[11px]">
-                        {p.netUnitsOut}
+                      <span className="mb-1 text-[10px] font-medium tabular-nums text-muted-foreground sm:mb-1.5 sm:text-[11px]">
+                        {p.unitsOut.toLocaleString("en-IN")}
                       </span>
                       <div
-                        key={`${period}-${p.productId}-bar`}
+                        key={`${period}-${p.name}-bar`}
                         className={`animate-bar-y w-full rounded-lg transition-transform duration-300 hover:scale-[1.03] sm:rounded-2xl ${
                           i === 0 ? "bar-lime" : i < 3 ? "bar-dark" : "bar-stone"
                         }`}
@@ -495,18 +740,21 @@ export function DashboardPage({
                 })}
               </div>
               <div
-                className="mt-2.5 grid gap-1 sm:mt-4 sm:gap-4"
-                style={{ gridTemplateColumns: `repeat(${topMoving.length}, minmax(0, 1fr))` }}
+                className="mt-2.5 grid gap-1.5 sm:mt-4 sm:gap-4"
+                style={{ gridTemplateColumns: `repeat(${stockOutByType.length}, minmax(0, 1fr))` }}
               >
-                {topMoving.map((p, i) => (
-                  <div key={p.productId} className="flex min-w-0 flex-col items-center gap-1">
+                {stockOutByType.map((p, i) => (
+                  <div key={p.name} className="flex min-w-0 flex-col items-center gap-1 text-center">
                     <span
-                      title={`${p.name} (${p.code})`}
+                      title={p.name}
                       className={`rounded-md px-1 py-0.5 text-[9px] font-semibold sm:px-1.5 sm:py-1 sm:text-[10px] ${
                         AVATAR_TONES[i % AVATAR_TONES.length]
                       }`}
                     >
                       {getShortCode(p.code, p.name)}
+                    </span>
+                    <span className="hidden w-full truncate text-[10px] text-muted-foreground sm:block">
+                      {p.name}
                     </span>
                   </div>
                 ))}
@@ -548,6 +796,31 @@ export function DashboardPage({
         </section>
       </div>
 
+      {/* Row 2b: Damaged, Product Return Graph, Exchange Graph (directly below Stock Out) */}
+      <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 lg:grid-cols-3">
+        <ProductProgressCard
+          title="Damaged"
+          badge={`${totalProductDamages.toLocaleString("en-IN")} pcs`}
+          onBadgeClick={canAccessPage(role, "damages") ? () => onNavigate("damages") : undefined}
+          rows={productDamageRows}
+          emptyText="No damaged stock recorded"
+        />
+        <ProductProgressCard
+          title="Product Return"
+          badge={`${totalProductReturns.toLocaleString("en-IN")} pcs`}
+          onBadgeClick={canAccessPage(role, "returns") ? () => onNavigate("returns") : undefined}
+          rows={productReturnRows}
+          emptyText="No product returns recorded"
+        />
+        <ProductProgressCard
+          title="Exchange"
+          badge={`${totalProductExchanges.toLocaleString("en-IN")} pcs`}
+          onBadgeClick={canAccessPage(role, "exchanges") ? () => onNavigate("exchanges") : undefined}
+          rows={productExchangeRows}
+          emptyText="No product exchanges recorded"
+        />
+      </div>
+
       {/* Row 3: Stock movement, Weekly Stock Out, Monthly Stock In */}
       <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 lg:grid-cols-3">
         {/* Stock movement by product */}
@@ -556,7 +829,7 @@ export function DashboardPage({
             <h2 className="text-base font-semibold tracking-tight sm:text-lg">Stock movement</h2>
             <button
               onClick={() => onNavigate("stock")}
-              className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums transition hover:bg-accent sm:px-3 sm:text-xs"
+              className="shrink-0 text-right text-lg font-semibold tracking-tight tabular-nums text-foreground transition hover:opacity-75 sm:text-2xl"
             >
               {stockTotals.currentStock.toLocaleString("en-IN")} in hand
             </button>
@@ -571,16 +844,6 @@ export function DashboardPage({
           ) : (
             <div className="mt-4 space-y-2.5 sm:mt-5 sm:space-y-3">
               {productStockMovement.map((item, idx) => {
-                const movementParts = [
-                  `In +${item.stockIn.toLocaleString("en-IN")}`,
-                  `Out −${item.stockOut.toLocaleString("en-IN")}`,
-                ];
-                if (item.returned > 0) {
-                  movementParts.push(`Ret +${item.returned.toLocaleString("en-IN")}`);
-                }
-                if (item.damaged > 0) {
-                  movementParts.push(`Dmg −${item.damaged.toLocaleString("en-IN")}`);
-                }
                 const tooltip = [
                   item.name,
                   `Opening: ${item.opening.toLocaleString("en-IN")} pcs`,
@@ -592,39 +855,46 @@ export function DashboardPage({
                 ].join(" · ");
                 const barWidth =
                   item.currentStock <= 0
-                    ? 6
-                    : Math.min(100, Math.max((item.currentStock / maxProductStock) * 100, 12));
+                    ? 24
+                    : Math.min(100, Math.max((item.currentStock / maxProductStock) * 100, 26));
+                const BAR_PALETTE = [
+                  "linear-gradient(90deg, #1b6b50 0%, #2b8a68 100%)",
+                  "linear-gradient(90deg, #1e3a5f 0%, #2c5282 100%)",
+                  "linear-gradient(90deg, #0f766e 0%, #14968c 100%)",
+                  "linear-gradient(90deg, #3730a3 0%, #4f46e5 100%)",
+                  "linear-gradient(90deg, #4d6b2a 0%, #6d913f 100%)",
+                  "linear-gradient(90deg, #9a5b25 0%, #c07a3e 100%)",
+                  "linear-gradient(90deg, #334155 0%, #475569 100%)",
+                  "linear-gradient(90deg, #5b3e70 0%, #785593 100%)",
+                ];
+                const barBackground = item.isOut
+                  ? "linear-gradient(90deg, #c2410c 0%, #ea580c 100%)"
+                  : item.isLow
+                    ? "linear-gradient(90deg, #d97706 0%, #f59e0b 100%)"
+                    : (BAR_PALETTE[idx % BAR_PALETTE.length] ?? BAR_PALETTE[0]!);
+                const stockLabel = `${item.currentStock.toLocaleString("en-IN")} pcs`;
 
                 return (
                   <div key={item.name} title={tooltip}>
-                    <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs sm:text-sm">
-                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                        <span className="truncate font-medium">{item.name}</span>
-                        <span className="text-[11px] tabular-nums text-muted-foreground">
-                          {movementParts.join(" · ")}
+                    <div className="mb-1 flex items-baseline justify-between gap-2 text-xs sm:text-sm">
+                      <span className="truncate font-medium text-foreground">{item.name}</span>
+                      {(item.isOut || item.isLow) && (
+                        <span className="shrink-0 text-[11px] font-semibold text-peach">
+                          {item.isOut ? "Out of stock" : "Low stock"}
                         </span>
-                      </div>
-                      <span
-                        className={`shrink-0 text-xs tabular-nums ${
-                          item.isOut || item.isLow
-                            ? "font-medium text-peach"
-                            : "text-muted-foreground"
-                        }`}
-                      >
-                        {item.currentStock.toLocaleString("en-IN")} pcs
-                        {item.isOut ? " · Out" : item.isLow ? " · Low" : ""}
-                      </span>
+                      )}
                     </div>
-                    <div className="h-5 overflow-hidden rounded-lg bg-muted">
+                    <div className="h-6 overflow-hidden rounded-lg bg-muted/80">
                       <div
-                        className={`animate-bar-x h-full rounded-lg transition-all duration-700 ${
-                          item.isOut ? "bg-peach" : item.isLow ? "bar-lime" : "bar-dark"
-                        }`}
+                        className="animate-bar-x flex h-full items-center justify-end rounded-lg px-2.5 text-[11px] font-semibold tabular-nums text-white shadow-xs transition-all duration-700"
                         style={{
                           width: `${barWidth}%`,
+                          background: barBackground,
                           animationDelay: `${idx * 55}ms`,
                         }}
-                      />
+                      >
+                        <span className="truncate">{stockLabel}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -647,7 +917,7 @@ export function DashboardPage({
             <div className="grid grid-cols-3 divide-x">
               {[
                 [`${weeklyStockOut.lowest.val} pcs`, `Min · ${weeklyStockOut.lowest.label}`],
-                [`${weeklyStockOut.average} pcs`, "Avg / week"],
+                [`${weeklyStockOut.average} pcs`, weeklyStockOut.avgLabel],
                 [`${weeklyStockOut.highest.val} pcs`, `Peak · ${weeklyStockOut.highest.label}`],
               ].map(([val, meta]) => (
                 <div key={meta} className="min-w-0 px-1.5 first:pl-0 sm:px-3">
@@ -676,7 +946,7 @@ export function DashboardPage({
                   {monthlyStockIn.total.toLocaleString("en-IN")} pcs
                 </p>
                 <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
-                  6-month received
+                  {monthlyStockIn.footerLabel}
                 </p>
               </div>
               <div className="min-w-0 pl-3">
@@ -692,6 +962,97 @@ export function DashboardPage({
         />
       </div>
     </div>
+  );
+}
+
+const PROGRESS_BAR_PALETTE = [
+  "linear-gradient(90deg, #1b6b50 0%, #2b8a68 100%)",
+  "linear-gradient(90deg, #1e3a5f 0%, #2c5282 100%)",
+  "linear-gradient(90deg, #0f766e 0%, #14968c 100%)",
+  "linear-gradient(90deg, #3730a3 0%, #4f46e5 100%)",
+  "linear-gradient(90deg, #4d6b2a 0%, #6d913f 100%)",
+  "linear-gradient(90deg, #9a5b25 0%, #c07a3e 100%)",
+  "linear-gradient(90deg, #334155 0%, #475569 100%)",
+  "linear-gradient(90deg, #5b3e70 0%, #785593 100%)",
+];
+
+function ProductProgressCard({
+  title,
+  badge,
+  onBadgeClick,
+  rows,
+  emptyText,
+}: {
+  title: string;
+  badge: string;
+  onBadgeClick?: (() => void) | undefined;
+  rows: Array<{ name: string; value: number; alertLabel?: string | undefined }>;
+  emptyText: string;
+}) {
+  const maxVal = Math.max(1, ...rows.map((r) => r.value));
+
+  return (
+    <section className="card-surface p-4 sm:p-6">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold tracking-tight sm:text-lg">{title}</h2>
+        {onBadgeClick ? (
+          <button
+            type="button"
+            onClick={onBadgeClick}
+            className="shrink-0 text-right text-lg font-semibold tracking-tight tabular-nums text-foreground transition hover:opacity-75 sm:text-2xl"
+          >
+            {badge}
+          </button>
+        ) : (
+          <span className="shrink-0 text-right text-lg font-semibold tracking-tight tabular-nums text-foreground sm:text-2xl">
+            {badge}
+          </span>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <div className="mt-4 flex h-40 flex-col items-center justify-center rounded-2xl bg-muted/60 p-4 text-center sm:mt-5">
+          <p className="text-sm font-medium">{emptyText}</p>
+        </div>
+      ) : (
+        <div className="mt-4 space-y-2.5 sm:mt-5 sm:space-y-3">
+          {rows.map((row, idx) => {
+            const barWidth =
+              row.value <= 0 ? 22 : Math.min(100, Math.max((row.value / maxVal) * 100, 26));
+            const bg =
+              row.alertLabel === "Out of stock"
+                ? "linear-gradient(90deg, #c2410c 0%, #ea580c 100%)"
+                : row.alertLabel === "Low stock"
+                  ? "linear-gradient(90deg, #d97706 0%, #f59e0b 100%)"
+                  : (PROGRESS_BAR_PALETTE[idx % PROGRESS_BAR_PALETTE.length] ??
+                    PROGRESS_BAR_PALETTE[0]!);
+            return (
+              <div key={row.name} title={`${row.name}: ${row.value.toLocaleString("en-IN")} pcs`}>
+                <div className="mb-1 flex items-baseline justify-between gap-2 text-xs sm:text-sm">
+                  <span className="truncate font-medium text-foreground">{row.name}</span>
+                  {row.alertLabel && (
+                    <span className="shrink-0 text-[11px] font-semibold text-peach">
+                      {row.alertLabel}
+                    </span>
+                  )}
+                </div>
+                <div className="h-6 overflow-hidden rounded-lg bg-muted/80">
+                  <div
+                    className="animate-bar-x flex h-full items-center justify-end rounded-lg px-2.5 text-[11px] font-semibold tabular-nums text-white shadow-xs transition-all duration-700"
+                    style={{
+                      width: `${barWidth}%`,
+                      background: bg,
+                      animationDelay: `${idx * 55}ms`,
+                    }}
+                  >
+                    <span className="truncate">{row.value.toLocaleString("en-IN")} pcs</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -811,16 +1172,16 @@ function LineCard({
           </p>
         </div>
       </div>
-      <div className="mt-4 flex gap-2 sm:mt-5">
-        <div className="flex h-[150px] flex-col-reverse justify-between text-[10px] tabular-nums text-muted-foreground sm:h-[180px] sm:text-xs">
+      <div className="mt-4 flex flex-1 gap-2 sm:mt-5">
+        <div className="flex flex-col-reverse justify-between pb-6 text-[10px] tabular-nums text-muted-foreground sm:text-xs">
           {ticks.map((t) => (
             <span key={t}>{t}</span>
           ))}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
           <svg
             viewBox={`0 0 ${W} ${H}`}
-            className="h-[150px] w-full overflow-visible sm:h-[180px]"
+            className="min-h-[180px] w-full flex-1 overflow-visible"
             preserveAspectRatio="none"
           >
             <defs>
@@ -870,7 +1231,7 @@ function LineCard({
           </div>
         </div>
       </div>
-      <div className="mt-auto border-t pt-4 sm:pt-5">{footer}</div>
+      <div className="mt-4 border-t pt-4 sm:pt-5">{footer}</div>
     </section>
   );
 }

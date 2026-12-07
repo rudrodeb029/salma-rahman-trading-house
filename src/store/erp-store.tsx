@@ -79,11 +79,12 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
                 : p.name === 'Polo T-Shirt'
                   ? 'Polo'
                   : p.name;
-            return { ...p, name, unit: 'piece' as const };
+            return { ...p, name, unit: p.unit ?? 'piece' };
           });
           setState({
             ...createSeedState(),
             ...parsed,
+            currentRole: 'owner',
             products: migratedProducts,
           });
         }
@@ -134,6 +135,10 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({
       ...prev,
       products: prev.products.filter((p) => p.id !== id),
+      purchases: prev.purchases.filter((pur) => pur.productId !== id),
+      sales: prev.sales.filter((sal) => sal.productId !== id),
+      returns: prev.returns.filter((ret) => ret.productId !== id),
+      damages: prev.damages.filter((dmg) => dmg.productId !== id),
     }));
   }, []);
 

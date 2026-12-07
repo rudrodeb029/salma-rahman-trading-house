@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDownLeft,
-  ArrowLeftRight,
   Calendar,
   Check,
   ChevronDown,
@@ -22,7 +20,6 @@ import {
 } from '@/lib/garment-presets';
 import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
-import { COURIER_PRESETS } from '@/types/erp';
 import type {
   Product,
   ProductCategory,
@@ -32,7 +29,6 @@ import type {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
   DialogContent,
@@ -51,24 +47,13 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-type ReturnModalMode = 'sales_return' | 'exchange';
-
-const REASON_CHIPS: Record<ReturnModalMode, string[]> = {
-  sales_return: [
-    'Wrong item sent',
-    'Stitching defect',
-    'Damaged in transit',
-    'Quality issue',
-    'Customer return',
-  ],
-  exchange: [
-    'Item exchange requested',
-    'Defective piece replacement',
-    'Wrong item sent',
-    'Quality issue',
-    'Style swap',
-  ],
-};
+const REASON_CHIPS: string[] = [
+  'Wrong item sent',
+  'Stitching defect',
+  'Damaged in transit',
+  'Quality issue',
+  'Customer return',
+];
 
 function isExchangeReturn(ret: ReturnEntry): boolean {
   return ret.reason.startsWith('[Exchange');
@@ -147,6 +132,9 @@ function GarmentNameCombobox({
   value,
   onChange,
   onSelectOption,
+  inlineQty,
+  onInlineQtyChange,
+  onQueueCurrent,
   placeholder = 'Select or type product name...',
   required = true,
 }: {
@@ -154,6 +142,9 @@ function GarmentNameCombobox({
   value: string;
   onChange: (nextValue: string) => void;
   onSelectOption: (option: GarmentOption) => void;
+  inlineQty: string;
+  onInlineQtyChange: (nextQty: string) => void;
+  onQueueCurrent: () => void;
   placeholder?: string;
   required?: boolean;
 }) {
@@ -189,9 +180,40 @@ function GarmentNameCombobox({
         }}
         placeholder={placeholder}
         autoComplete="off"
-        className="rounded-xl pr-9"
+        className={`rounded-xl ${value.trim() ? 'pr-36' : 'pr-9'}`}
         required={required}
       />
+      {value.trim() && (
+        <div className="absolute right-8 top-1/2 flex -translate-y-1/2 items-center gap-1">
+          <input
+            type="number"
+            min={1}
+            step="1"
+            aria-label="Product quantity"
+            value={inlineQty}
+            onMouseDown={(e) => e.stopPropagation()}
+            onChange={(e) => onInlineQtyChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onQueueCurrent();
+              }
+            }}
+            placeholder="Qty"
+            className="h-6 w-16 rounded-lg border border-input bg-secondary/70 px-1.5 text-center text-xs font-medium tabular-nums text-foreground outline-none focus:border-primary"
+          />
+          <button
+            type="button"
+            aria-label="Add selected product"
+            title="Add product to list"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onQueueCurrent}
+            className="grid h-6 w-6 cursor-pointer place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs transition hover:bg-primary/90"
+          >
+            <Check className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       <button
         type="button"
         aria-label="Toggle product list"
@@ -266,46 +288,41 @@ export function ReturnsPage() {
     stockByProductId,
     addProduct,
     addReturn,
-    addSale,
     deleteReturn,
   } = useErp();
   const canEdit = canMutate(state.currentRole, 'returns');
 
-  const [tab, setTab] = useState<'all' | 'customer_return' | 'exchange'>('all');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
 
   // Dialog form state
-  const [mode, setMode] = useState<ReturnModalMode>('sales_return');
   const [orderRef, setOrderRef] = useState('');
   const [refDropdownOpen, setRefDropdownOpen] = useState(false);
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
   const [date, setDate] = useState(todayISO());
-  const [quantity, setQuantity] = useState('1');
+  const [inlineQty, setInlineQty] = useState('1');
+  const [selectedItems, setSelectedItems] = useState<
+    Array<{
+      id: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }>
+  >([]);
   const [reason, setReason] = useState('');
-
-  // Exchange replacement fields
-  const [replaceProductName, setReplaceProductName] = useState('');
-  const [replaceCategory, setReplaceCategory] = useState<ProductCategory>('T-Shirt');
-  const [replaceQuantity, setReplaceQuantity] = useState('1');
-  const [replaceCourier, setReplaceCourier] = useState<string>(COURIER_PRESETS[0]);
 
   useEffect(() => {
     if (dialogOpen) {
-      setMode('sales_return');
       setOrderRef('');
       setRefDropdownOpen(false);
       setProductName('');
       setProductCategory('T-Shirt');
       setDate(todayISO());
-      setQuantity('1');
+      setInlineQty('1');
+      setSelectedItems([]);
       setReason('');
-      setReplaceProductName('');
-      setReplaceCategory('T-Shirt');
-      setReplaceQuantity('1');
-      setReplaceCourier(COURIER_PRESETS[0]);
     }
   }, [dialogOpen]);
 
@@ -314,19 +331,6 @@ export function ReturnsPage() {
     for (const p of state.products) map[p.id] = p;
     return map;
   }, [state.products]);
-
-  const customers = useMemo(
-    () => state.parties.filter((p) => p.type === 'customer'),
-    [state.parties],
-  );
-
-  const knownSalespersons = useMemo(() => {
-    const set = new Set<string>(['Salma Rahman']);
-    for (const s of state.sales) {
-      if (s.salesperson) set.add(s.salesperson);
-    }
-    return Array.from(set);
-  }, [state.sales]);
 
   const recentRefOptions = useMemo(() => {
     return [...state.sales]
@@ -366,66 +370,58 @@ export function ReturnsPage() {
     [state.products, stockByProductId, productName, productCategory],
   );
 
-  const replaceStockInfo = useMemo(
-    () =>
-      findProductStockInfo(
-        state.products,
-        stockByProductId,
-        replaceProductName,
-        replaceCategory,
-      ),
-    [state.products, stockByProductId, replaceProductName, replaceCategory],
+  const queuedTotalQty = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.quantity, 0),
+    [selectedItems],
   );
+  const totalReturnCount = selectedItems.length + (productName.trim() ? 1 : 0);
 
-  const qtyNum = Math.max(0, Number(quantity) || 0);
-  const replaceQtyNum = Math.max(0, Number(replaceQuantity) || 0);
-
-  const exceedsExchangeStock =
-    mode === 'exchange' &&
-    replaceProductName.trim().length > 0 &&
-    replaceQtyNum > replaceStockInfo.productTotal;
+  const handleQueueCurrentProduct = () => {
+    const trimmedName = productName.trim();
+    if (!trimmedName) {
+      toast.error('Please select or type a product name before ticking.');
+      return;
+    }
+    const parsedQty = Math.floor(Number(inlineQty));
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      toast.error('Quantity must be greater than 0.');
+      return;
+    }
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        id: `${trimmedName}-${Date.now()}-${prev.length}`,
+        name: trimmedName,
+        category: productCategory,
+        quantity: parsedQty,
+      },
+    ]);
+    setProductName('');
+    setInlineQty('1');
+  };
 
   const customerReturns = useMemo(
-    () => state.returns.filter((r) => r.type === 'sales_return'),
+    () =>
+      state.returns.filter(
+        (r) => r.type === 'sales_return' && !isExchangeReturn(r),
+      ),
     [state.returns],
   );
 
-  const tabCounts = useMemo(() => {
-    let customerOnly = 0;
-    let exchanges = 0;
-    for (const r of customerReturns) {
-      if (isExchangeReturn(r)) exchanges += 1;
-      else customerOnly += 1;
-    }
-    return {
-      all: customerReturns.length,
-      customerOnly,
-      exchanges,
-    };
-  }, [customerReturns]);
-
   const dailyReturnTotals = useMemo(() => {
-    const byDate = new Map<
-      string,
-      { date: string; customerUnits: number; exchangeUnits: number }
-    >();
+    const byDate = new Map<string, { date: string; customerUnits: number }>();
     for (const r of customerReturns) {
       const existing = byDate.get(r.date) ?? {
         date: r.date,
         customerUnits: 0,
-        exchangeUnits: 0,
       };
-      if (isExchangeReturn(r)) {
-        existing.exchangeUnits += r.quantity;
-      } else {
-        existing.customerUnits += r.quantity;
-      }
+      existing.customerUnits += r.quantity;
       byDate.set(r.date, existing);
     }
     return Array.from(byDate.values())
       .map((item) => ({
         ...item,
-        netReturned: item.customerUnits + item.exchangeUnits,
+        netReturned: item.customerUnits,
       }))
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [customerReturns]);
@@ -436,8 +432,6 @@ export function ReturnsPage() {
       .sort((a, b) => b.date.localeCompare(a.date))
       .filter((r) => {
         if (dateFilter && r.date !== dateFilter) return false;
-        if (tab === 'customer_return' && isExchangeReturn(r)) return false;
-        if (tab === 'exchange' && !isExchangeReturn(r)) return false;
         if (!q) return true;
         const prod = productById[r.productId];
         return (
@@ -447,7 +441,7 @@ export function ReturnsPage() {
           (prod?.code.toLowerCase().includes(q) ?? false)
         );
       });
-  }, [customerReturns, tab, search, dateFilter, productById]);
+  }, [customerReturns, search, dateFilter, productById]);
 
   const filteredNetQty = useMemo(
     () => filteredReturns.reduce((sum, r) => sum + r.quantity, 0),
@@ -456,30 +450,14 @@ export function ReturnsPage() {
 
   const kpis = useMemo(() => {
     let customerRetQty = 0;
-    let exchangeRetQty = 0;
-
-    for (const r of customerReturns) {
-      if (isExchangeReturn(r)) {
-        exchangeRetQty += r.quantity;
-      } else {
-        customerRetQty += r.quantity;
-      }
+    for (const r of filteredReturns) {
+      customerRetQty += r.quantity;
     }
-
     return {
       customerRetQty,
-      exchangeRetQty,
-      netStockReturned: customerRetQty + exchangeRetQty,
+      recordCount: filteredReturns.length,
     };
-  }, [customerReturns]);
-
-  const handleModeChange = (nextMode: ReturnModalMode) => {
-    setMode(nextMode);
-    setRefDropdownOpen(false);
-    if (nextMode === 'exchange' && !replaceQuantity) {
-      setReplaceQuantity(quantity || '1');
-    }
-  };
+  }, [filteredReturns]);
 
   const handlePickRecentRef = (opt: (typeof recentRefOptions)[number]) => {
     setOrderRef(opt.ref);
@@ -497,12 +475,34 @@ export function ReturnsPage() {
     const trimmedReason = reason.trim();
     const resolvedDate = date || todayISO();
 
-    if (!trimmedRef || !trimmedName) {
-      toast.error('Please enter Order Number and Product Name.');
+    if (!trimmedRef) {
+      toast.error('Please enter Order Number.');
       return;
     }
-    if (qtyNum <= 0) {
-      toast.error('Quantity must be greater than 0.');
+
+    const batch: Array<{ name: string; category: ProductCategory; quantity: number }> = [
+      ...selectedItems.map((item) => ({
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity,
+      })),
+    ];
+
+    if (trimmedName) {
+      const activeQty = Math.floor(Number(inlineQty) || 0);
+      if (activeQty <= 0) {
+        toast.error('Quantity must be greater than 0.');
+        return;
+      }
+      batch.push({
+        name: trimmedName,
+        category: productCategory,
+        quantity: activeQty,
+      });
+    }
+
+    if (batch.length === 0) {
+      toast.error('Please select or enter at least one Product Name.');
       return;
     }
     if (!trimmedReason) {
@@ -510,130 +510,57 @@ export function ReturnsPage() {
       return;
     }
 
-    if (mode === 'exchange') {
-      const trimmedReplaceName = replaceProductName.trim();
-      if (!trimmedReplaceName) {
-        toast.error('Please select or enter the Replacement Product Name.');
-        return;
-      }
-      if (replaceQtyNum <= 0) {
-        toast.error('Replacement quantity must be greater than 0.');
-        return;
-      }
+    const extraProducts: Product[] = [];
+    const extraUsedCodes = new Set<string>();
 
-      const usedCodes = new Set<string>();
-
-      let returnedProductId = returnedStockInfo.bestProduct?.id;
-      if (!returnedProductId) {
+    for (const item of batch) {
+      const allProducts = [...state.products, ...extraProducts];
+      const info = findProductStockInfo(
+        allProducts,
+        stockByProductId,
+        item.name,
+        item.category,
+      );
+      let resolvedProductId = info.bestProduct?.id;
+      if (!resolvedProductId) {
         const code = generateUniqueProductCode(
-          state.products,
+          allProducts,
           trimmedRef,
-          trimmedName,
-          usedCodes,
+          item.name,
+          extraUsedCodes,
         );
-        usedCodes.add(code);
+        extraUsedCodes.add(code);
         const createdProd = addProduct({
           date: resolvedDate,
           code,
-          name: trimmedName,
-          category: productCategory,
+          name: item.name,
+          category: item.category,
           unit: 'piece',
           openingStock: 0,
           lowStockLimit: 15,
         });
-        returnedProductId = createdProd.id;
+        extraProducts.push(createdProd);
+        resolvedProductId = createdProd.id;
       }
-
-      const isSameProductName =
-        trimmedReplaceName.toLowerCase() === trimmedName.toLowerCase();
-
-      let replacementProductId = replaceStockInfo.bestProduct?.id;
-      if (!replacementProductId) {
-        if (isSameProductName) {
-          replacementProductId = returnedProductId;
-        } else {
-          const code = generateUniqueProductCode(
-            state.products,
-            `${trimmedRef}-EX`,
-            trimmedReplaceName,
-            usedCodes,
-          );
-          usedCodes.add(code);
-          const createdReplace = addProduct({
-            date: resolvedDate,
-            code,
-            name: trimmedReplaceName,
-            category: replaceCategory,
-            unit: 'piece',
-            openingStock: 0,
-            lowStockLimit: 15,
-          });
-          replacementProductId = createdReplace.id;
-        }
-      }
-
-      const matchedSale = state.sales.find(
-        (s) => s.invoiceNo.toLowerCase() === trimmedRef.toLowerCase(),
-      );
-      const resolvedCourier = replaceCourier || COURIER_PRESETS[0];
-      const exchangeInvoiceNo = trimmedRef.startsWith('EX-')
-        ? trimmedRef
-        : `EX-${trimmedRef}`;
 
       addReturn({
         date: resolvedDate,
         type: 'sales_return',
         originalRef: trimmedRef,
-        productId: returnedProductId,
-        quantity: qtyNum,
-        reason: `[Exchange → ${trimmedReplaceName} ×${replaceQtyNum}] ${trimmedReason}`,
+        productId: resolvedProductId,
+        quantity: item.quantity,
+        reason: trimmedReason,
       });
+    }
 
-      addSale({
-        date: resolvedDate,
-        invoiceNo: exchangeInvoiceNo,
-        customerId: matchedSale?.customerId ?? customers[0]?.id ?? '',
-        productId: replacementProductId,
-        quantity: replaceQtyNum,
-        salesperson:
-          matchedSale?.salesperson ?? knownSalespersons[0] ?? 'Salma Rahman',
-        courier: resolvedCourier,
-        trackingNo: trimmedRef,
-        note: `Exchange replacement for ${trimmedRef} (${trimmedName} +${qtyNum} pcs) — ${trimmedReason}`,
-      });
-
+    const totalAdded = batch.reduce((sum, item) => sum + item.quantity, 0);
+    if (batch.length === 1) {
+      toast.success(`Customer return recorded (+${totalAdded} pcs added back to stock)`);
+    } else {
       toast.success(
-        `Exchange recorded: +${qtyNum} pcs ${trimmedName} returned, −${replaceQtyNum} pcs ${trimmedReplaceName} dispatched via ${resolvedCourier}`,
+        `Recorded ${batch.length} customer returns (+${totalAdded.toLocaleString('en-IN')} pcs added back to stock)`,
       );
-      setDialogOpen(false);
-      return;
     }
-
-    let resolvedProductId = returnedStockInfo.bestProduct?.id;
-    if (!resolvedProductId) {
-      const code = generateUniqueProductCode(state.products, trimmedRef, trimmedName);
-      const createdProd = addProduct({
-        date: resolvedDate,
-        code,
-        name: trimmedName,
-        category: productCategory,
-        unit: 'piece',
-        openingStock: 0,
-        lowStockLimit: 15,
-      });
-      resolvedProductId = createdProd.id;
-    }
-
-    addReturn({
-      date: resolvedDate,
-      type: 'sales_return',
-      originalRef: trimmedRef,
-      productId: resolvedProductId,
-      quantity: qtyNum,
-      reason: trimmedReason,
-    });
-
-    toast.success(`Customer return recorded (+${qtyNum} pcs added back to stock)`);
     setDialogOpen(false);
   };
 
@@ -647,18 +574,14 @@ export function ReturnsPage() {
     opts: { filename: string; title: string; subtitle: string },
   ) => {
     let custQty = 0;
-    let exchangeQty = 0;
     for (const r of items) {
-      if (isExchangeReturn(r)) exchangeQty += r.quantity;
-      else custQty += r.quantity;
+      custQty += r.quantity;
     }
-    const netReturned = custQty + exchangeQty;
     const rows: (string | number)[][] = items.map((r) => {
       const prod = productById[r.productId];
-      const isExchange = isExchangeReturn(r);
       return [
         formatDate(r.date),
-        isExchange ? 'Customer Exchange' : 'Customer Return',
+        'Customer Return',
         r.originalRef,
         prod ? `${prod.code} - ${prod.name}` : r.productId,
         `+${r.quantity} pcs`,
@@ -671,8 +594,8 @@ export function ReturnsPage() {
         `${items.length} record(s)`,
         '',
         '',
-        `+${netReturned} pcs`,
-        `Returns +${custQty} / Exchanges +${exchangeQty}`,
+        `+${custQty} pcs`,
+        `Customer Returns +${custQty} pcs`,
       ]);
     }
 
@@ -685,12 +608,7 @@ export function ReturnsPage() {
       company: state.company,
       summary: [
         { label: 'Customer Returns (+)', value: `+${custQty} pcs`, tone: 'success' },
-        { label: 'Exchanges (+)', value: `+${exchangeQty} pcs` },
-        {
-          label: 'Net Stock Returned',
-          value: `+${netReturned} pcs`,
-          tone: 'success',
-        },
+        { label: 'Total Records', value: `${items.length}` },
       ],
       orientation: 'landscape',
     });
@@ -700,23 +618,23 @@ export function ReturnsPage() {
     const scopeParts: string[] = [`${filteredReturns.length} record(s)`];
     if (dateFilter) scopeParts.push(`Date: ${formatDate(dateFilter)}`);
     exportReturnsList(filteredReturns, {
-      filename: `returns-exchanges-${dateFilter || todayISO()}`,
+      filename: `customer-returns-${dateFilter || todayISO()}`,
       title: dateFilter
-        ? `Returns & Exchanges — ${formatDate(dateFilter)}`
-        : 'Returns & Exchanges Register',
+        ? `Customer Returns — ${formatDate(dateFilter)}`
+        : 'Customer Returns Register',
       subtitle: `${scopeParts.join(' • ')} • Pure unit quantities`,
     });
-    toast.success(`Opened Returns & Exchanges PDF (${filteredReturns.length} entries)`);
+    toast.success(`Opened Customer Returns PDF (${filteredReturns.length} entries)`);
   };
 
   const handleExportDayPDF = (dayDate: string) => {
     const dayItems = customerReturns.filter((r) => r.date === dayDate);
     exportReturnsList(dayItems, {
-      filename: `returns-exchanges-${dayDate}`,
-      title: `Daily Returns & Exchanges Report — ${formatDate(dayDate)}`,
+      filename: `customer-returns-${dayDate}`,
+      title: `Daily Customer Returns Report — ${formatDate(dayDate)}`,
       subtitle: `${dayItems.length} record(s) on ${formatDate(dayDate)} • Pure unit quantities`,
     });
-    toast.success(`Opened Returns & Exchanges PDF for ${formatDate(dayDate)}`);
+    toast.success(`Opened Customer Returns PDF for ${formatDate(dayDate)}`);
   };
 
   return (
@@ -725,13 +643,36 @@ export function ReturnsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight">
-            Returns &amp; Exchanges
+            Customer Returns
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Track customer returns (+stock) and garment exchanges.
+            Track customer returns (+stock added back to inventory).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="date"
+                aria-label="Filter customer returns by date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
+              />
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                title="Clear date filter"
+                className="inline-flex h-9 items-center gap-1 rounded-full border bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-card hover:text-foreground sm:h-10"
+              >
+                <X className="size-3.5" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
           <Button
             variant="outline"
             onClick={handleExportPDF}
@@ -746,18 +687,18 @@ export function ReturnsPage() {
               className="rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-xs sm:text-sm"
             >
               <Plus className="h-4 w-4 mr-1.5" />
-              Record Return / Exchange
+              Record Return
             </Button>
           )}
         </div>
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Customer Returns (+)
+              Customer Returns (+Stock)
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
               <ArrowDownLeft className="h-4 w-4" />
@@ -771,28 +712,14 @@ export function ReturnsPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Exchanges
+              Return Records
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-              <ArrowLeftRight className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-foreground">
-            +{kpis.exchangeRetQty} pcs
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 col-span-2 md:col-span-1 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Net Stock Returned
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
               <PackageCheck className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-success">
-            +{kpis.netStockReturned} pcs
+          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate text-foreground">
+            {kpis.recordCount} {kpis.recordCount === 1 ? 'record' : 'records'}
           </p>
         </div>
       </div>
@@ -804,7 +731,7 @@ export function ReturnsPage() {
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-muted-foreground" />
               <h2 className="text-xs sm:text-sm font-semibold">
-                Daily Returns &amp; Exchanges Totals
+                Daily Customer Returns Totals
               </h2>
             </div>
             {dateFilter && (
@@ -825,7 +752,6 @@ export function ReturnsPage() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Date</TableHead>
                   <TableHead className="text-right">Customer Returns (+)</TableHead>
-                  <TableHead className="text-right">Exchanges</TableHead>
                   <TableHead className="text-right">Net Stock Returned</TableHead>
                   <TableHead className="text-right">Export</TableHead>
                 </TableRow>
@@ -846,9 +772,6 @@ export function ReturnsPage() {
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap tabular-nums text-xs sm:text-sm text-success font-medium">
                         {day.customerUnits > 0 ? `+${day.customerUnits} pcs` : '—'}
-                      </TableCell>
-                      <TableCell className="text-right whitespace-nowrap tabular-nums text-xs sm:text-sm font-medium">
-                        {day.exchangeUnits > 0 ? `+${day.exchangeUnits} pcs` : '—'}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap tabular-nums font-semibold text-xs sm:text-sm text-success">
                         +{day.netReturned} pcs
@@ -880,50 +803,11 @@ export function ReturnsPage() {
       {/* Table Card */}
       <div className="card-surface p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <Tabs
-            value={tab}
-            onValueChange={(v) => setTab(v as 'all' | 'customer_return' | 'exchange')}
-            className="w-full lg:w-auto"
-          >
-            <TabsList className="w-full lg:w-auto overflow-x-auto flex-nowrap justify-start rounded-xl">
-              <TabsTrigger value="all" className="rounded-lg text-xs shrink-0">
-                All ({tabCounts.all})
-              </TabsTrigger>
-              <TabsTrigger value="customer_return" className="rounded-lg text-xs shrink-0">
-                Customer Returns ({tabCounts.customerOnly})
-              </TabsTrigger>
-              <TabsTrigger value="exchange" className="rounded-lg text-xs shrink-0">
-                Exchanges ({tabCounts.exchanges})
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <div className="text-xs sm:text-sm font-semibold text-foreground">
+            Customer Returns ({filteredReturns.length})
+          </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-            <div className="flex items-center gap-1.5">
-              <div className="relative">
-                <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  type="date"
-                  aria-label="Filter by date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="pl-8 w-[155px] rounded-xl text-xs sm:text-sm"
-                />
-              </div>
-              {dateFilter && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDateFilter('')}
-                  className="h-9 px-2.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5 mr-1" />
-                  Clear
-                </Button>
-              )}
-            </div>
-
             <div className="relative flex-1 sm:w-[220px] sm:flex-initial">
               <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
@@ -956,13 +840,12 @@ export function ReturnsPage() {
                     colSpan={canEdit ? 7 : 6}
                     className="text-center py-10 text-muted-foreground"
                   >
-                    No return or exchange records found.
+                    No customer return records found.
                   </TableCell>
                 </TableRow>
               ) : (
                 filteredReturns.map((ret) => {
                   const product = productById[ret.productId];
-                  const isExchange = isExchangeReturn(ret);
                   return (
                     <TableRow key={ret.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
@@ -970,12 +853,8 @@ export function ReturnsPage() {
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-lime-soft text-success">
-                          {isExchange ? (
-                            <ArrowLeftRight className="h-3 w-3" />
-                          ) : (
-                            <ArrowDownLeft className="h-3 w-3" />
-                          )}
-                          {isExchange ? 'Exchange' : 'Customer Return'}
+                          <ArrowDownLeft className="h-3 w-3" />
+                          Customer Return
                         </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-semibold text-xs font-mono">
@@ -1034,44 +913,19 @@ export function ReturnsPage() {
         </div>
       </div>
 
-      {/* Record Return / Exchange Dialog */}
+      {/* Record Customer Return Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold sm:text-xl">
-              Record Return / Exchange
+              Record Customer Return
             </DialogTitle>
             <DialogDescription className="sr-only">
-              Record a customer return or product exchange.
+              Record a customer return and add units back to stock.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* 2-Mode Toggle */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-secondary p-1">
-              <button
-                type="button"
-                onClick={() => handleModeChange('sales_return')}
-                className={`cursor-pointer rounded-lg px-2 py-2 text-xs font-semibold transition-all ${
-                  mode === 'sales_return'
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Customer Return (+Stock)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleModeChange('exchange')}
-                className={`cursor-pointer rounded-lg px-2 py-2 text-xs font-semibold transition-all ${
-                  mode === 'exchange'
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Exchange (Return + Out)
-              </button>
-            </div>
 
             {/* Row 1: Order Number + Searchable Product Name */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1167,9 +1021,7 @@ export function ReturnsPage() {
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="ret-product-name">
-                  {mode === 'exchange' ? 'Returned Product Name *' : 'Product Name *'}
-                </Label>
+                <Label htmlFor="ret-product-name">Product Name *</Label>
                 <GarmentNameCombobox
                   id="ret-product-name"
                   value={productName}
@@ -1178,7 +1030,48 @@ export function ReturnsPage() {
                     setProductName(option.name);
                     setProductCategory(option.category);
                   }}
+                  inlineQty={inlineQty}
+                  onInlineQtyChange={setInlineQty}
+                  onQueueCurrent={handleQueueCurrentProduct}
+                  required={selectedItems.length === 0}
                 />
+
+                {selectedItems.length > 0 && (
+                  <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                      <span>Selected Products ({selectedItems.length})</span>
+                      <span className="tabular-nums text-foreground">
+                        Total: {queuedTotalQty.toLocaleString('en-IN')} pcs
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
+                        >
+                          <span className="text-[10px] font-medium text-muted-foreground">
+                            {item.category}
+                          </span>
+                          <span className="font-medium text-foreground">{item.name}</span>
+                          <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
+                            {item.quantity} pcs
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() =>
+                              setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1226,26 +1119,22 @@ export function ReturnsPage() {
             {/* Row 3: Quantity (with live stock badge) + Reason */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <Label htmlFor="ret-qty">
-                    {mode === 'exchange' ? 'Returned Qty (+Stock) *' : 'Quantity *'}
-                  </Label>
-                  <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                <Label htmlFor="ret-qty">Quantity *</Label>
+                <div
+                  id="ret-qty"
+                  className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input bg-secondary/40 px-3 shadow-sm"
+                >
+                  <span className="rounded-full bg-lime-soft px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
                     {productName.trim()
                       ? `${productName.trim()} (${productCategory}): ${returnedStockInfo.productTotal.toLocaleString('en-IN')} pcs`
                       : `${productCategory}: ${returnedStockInfo.categoryTotal.toLocaleString('en-IN')} pcs`}
                   </span>
+                  {selectedItems.length > 0 && (
+                    <span className="text-xs font-semibold tabular-nums text-foreground">
+                      +{queuedTotalQty.toLocaleString('en-IN')} pcs
+                    </span>
+                  )}
                 </div>
-                <Input
-                  id="ret-qty"
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="rounded-xl tabular-nums"
-                  required
-                />
               </div>
 
               <div className="space-y-1.5">
@@ -1263,7 +1152,7 @@ export function ReturnsPage() {
 
             {/* Quick Clickable Reason Chips */}
             <div className="flex flex-wrap gap-1.5">
-              {REASON_CHIPS[mode].map((chip) => {
+              {REASON_CHIPS.map((chip) => {
                 const active = reason.trim().toLowerCase() === chip.toLowerCase();
                 return (
                   <button
@@ -1282,106 +1171,6 @@ export function ReturnsPage() {
               })}
             </div>
 
-            {/* Exchange Replacement Section */}
-            {mode === 'exchange' && (
-              <div className="space-y-3.5 rounded-2xl border border-border bg-secondary/30 p-3.5 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                    <ArrowLeftRight className="h-3.5 w-3.5 text-muted-foreground" />
-                    Replacement Product (−Stock Out)
-                  </span>
-                  <span className="rounded-full bg-peach-soft px-2 py-0.5 text-[10px] font-semibold text-peach">
-                    Dispatched via Stock Out
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="ex-product-name">Replacement Product Name *</Label>
-                    <GarmentNameCombobox
-                      id="ex-product-name"
-                      value={replaceProductName}
-                      onChange={setReplaceProductName}
-                      onSelectOption={(option) => {
-                        setReplaceProductName(option.name);
-                        setReplaceCategory(option.category);
-                      }}
-                      placeholder="Select or type replacement product..."
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ex-type">Type *</Label>
-                    <select
-                      id="ex-type"
-                      value={replaceCategory}
-                      onChange={(e) => setReplaceCategory(e.target.value as ProductCategory)}
-                      className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      {PRODUCT_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <Label htmlFor="ex-qty">Replacement Qty (−Stock) *</Label>
-                      <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
-                        {replaceProductName.trim()
-                          ? `${replaceProductName.trim()} (${replaceCategory}): ${replaceStockInfo.productTotal.toLocaleString('en-IN')} pcs`
-                          : `${replaceCategory}: ${replaceStockInfo.categoryTotal.toLocaleString('en-IN')} pcs`}
-                      </span>
-                    </div>
-                    <Input
-                      id="ex-qty"
-                      type="number"
-                      min={1}
-                      step="1"
-                      value={replaceQuantity}
-                      onChange={(e) => setReplaceQuantity(e.target.value)}
-                      className="rounded-xl tabular-nums"
-                      required
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ex-courier">Courier *</Label>
-                    <select
-                      id="ex-courier"
-                      value={replaceCourier}
-                      onChange={(e) => setReplaceCourier(e.target.value)}
-                      className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      {COURIER_PRESETS.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {exceedsExchangeStock && (
-                  <div className="flex items-start gap-2.5 rounded-2xl bg-peach-soft px-3.5 py-2.5 text-xs text-peach">
-                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold">Replacement quantity exceeds current stock!</p>
-                      <p className="opacity-90">
-                        Dispatching {replaceQtyNum} pcs, but only {replaceStockInfo.productTotal}{' '}
-                        pcs available in inventory. You can still proceed if stock is being
-                        reconciled.
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             <DialogFooter className="gap-2 pt-2">
               <Button
                 type="button"
@@ -1392,7 +1181,9 @@ export function ReturnsPage() {
                 Cancel
               </Button>
               <Button type="submit" className="rounded-full px-6">
-                {mode === 'exchange' ? 'Save Exchange' : 'Save Return'}
+                {selectedItems.length > 0
+                  ? `Save ${totalReturnCount} Return${totalReturnCount > 1 ? 's' : ''}`
+                  : 'Save Return'}
               </Button>
             </DialogFooter>
           </form>

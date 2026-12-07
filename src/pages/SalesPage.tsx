@@ -95,7 +95,17 @@ export function NewSaleDialog({
   const [orderNumber, setOrderNumber] = useState('');
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
-  const [quantity, setQuantity] = useState('1');
+  const [inlineQty, setInlineQty] = useState('1');
+  const [selectedItems, setSelectedItems] = useState<
+    Array<{
+      id: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+      matchedProductId?: string | undefined;
+      code?: string | undefined;
+    }>
+  >([]);
   const [courierSelect, setCourierSelect] = useState<string>(COURIER_PRESETS[0]);
   const [trackingNo, setTrackingNo] = useState('');
   const [note, setNote] = useState('');
@@ -107,7 +117,8 @@ export function NewSaleDialog({
       setOrderNumber('');
       setProductName('');
       setProductCategory('T-Shirt');
-      setQuantity('1');
+      setInlineQty('1');
+      setSelectedItems([]);
       setCourierSelect(COURIER_PRESETS[0]);
       setTrackingNo('');
       setNote('');
@@ -135,6 +146,8 @@ export function NewSaleDialog({
     let categoryTotal = 0;
     let bestProduct: (typeof state.products)[number] | undefined;
     let bestStock = -1;
+    let bestCategoryProduct: (typeof state.products)[number] | undefined;
+    let bestCategoryStock = -1;
 
     for (const p of state.products) {
       const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
@@ -143,20 +156,82 @@ export function NewSaleDialog({
       }
       if (nameKey && p.name.toLowerCase() === nameKey) {
         productTotal += qty;
+        if (p.category === productCategory && qty > bestCategoryStock) {
+          bestCategoryStock = qty;
+          bestCategoryProduct = p;
+        }
         if (qty > bestStock) {
           bestStock = qty;
           bestProduct = p;
         }
       }
     }
-    return { productTotal, categoryTotal, bestProduct };
+    return {
+      productTotal,
+      categoryTotal,
+      bestProduct: bestCategoryProduct ?? bestProduct,
+    };
   }, [state.products, stockByProductId, productName, productCategory]);
 
-  const qtyNum = Math.max(0, Number(quantity) || 0);
+  const activeQtyNum = productName.trim() ? Math.max(0, Math.floor(Number(inlineQty) || 0)) : 0;
+  const queuedOutTotal = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.quantity, 0),
+    [selectedItems],
+  );
   const availableStock = productName.trim()
     ? selectedProductStock.productTotal
     : selectedProductStock.categoryTotal;
-  const exceedsStock = productName.trim().length > 0 && qtyNum > selectedProductStock.productTotal;
+
+  const stockExceedWarning = useMemo(() => {
+    if (productName.trim().length > 0 && activeQtyNum > 0) {
+      const queuedForSame = selectedItems.reduce((sum, item) => {
+        if (
+          item.name.toLowerCase() === productName.trim().toLowerCase() &&
+          item.category === productCategory
+        ) {
+          return sum + item.quantity;
+        }
+        return sum;
+      }, 0);
+      if (activeQtyNum + queuedForSame > selectedProductStock.productTotal) {
+        return {
+          requested: activeQtyNum + queuedForSame,
+          available: selectedProductStock.productTotal,
+        };
+      }
+    }
+
+    const grouped = new Map<string, { requested: number; available: number }>();
+    for (const item of selectedItems) {
+      const key = `${item.name.toLowerCase()}::${item.category}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.requested += item.quantity;
+      } else {
+        let avail = 0;
+        for (const p of state.products) {
+          if (p.name.toLowerCase() === item.name.toLowerCase()) {
+            avail += stockByProductId[p.id]?.currentStock ?? p.openingStock;
+          }
+        }
+        grouped.set(key, { requested: item.quantity, available: avail });
+      }
+    }
+    for (const entry of grouped.values()) {
+      if (entry.requested > entry.available) {
+        return entry;
+      }
+    }
+    return null;
+  }, [
+    productName,
+    productCategory,
+    activeQtyNum,
+    selectedProductStock.productTotal,
+    selectedItems,
+    state.products,
+    stockByProductId,
+  ]);
 
   const selectGarmentOption = (option: GarmentOption) => {
     setProductName(option.name);
@@ -164,55 +239,138 @@ export function NewSaleDialog({
     setNameDropdownOpen(false);
   };
 
+  const handleQueueCurrentProduct = () => {
+    const trimmedName = productName.trim();
+    if (!trimmedName) {
+      toast.error('Please select or type a Product Name before ticking.');
+      return;
+    }
+    const parsedQty = Math.floor(Number(inlineQty) || 0);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      toast.error('Quantity must be greater than 0.');
+      return;
+    }
+    const best = selectedProductStock.bestProduct;
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        id: `${best?.code || trimmedName}-${Date.now()}-${prev.length}`,
+        name: trimmedName,
+        category: productCategory,
+        quantity: parsedQty,
+        matchedProductId: best?.id,
+        code: best?.code,
+      },
+    ]);
+    setProductName('');
+    setInlineQty('1');
+    setNameDropdownOpen(false);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedOrder = orderNumber.trim().toUpperCase();
-    const trimmedName = productName.trim();
 
-    if (!trimmedOrder || !trimmedName) {
-      toast.error('Please enter Order Number and Product Name.');
+    if (!trimmedOrder) {
+      toast.error('Please enter Order Number.');
       return;
     }
     if (!trackingNo.trim()) {
       toast.error('Please enter Order ID.');
       return;
     }
-    if (qtyNum <= 0) {
-      toast.error('Quantity must be greater than 0.');
+
+    const batch: Array<{
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+      matchedProductId?: string | undefined;
+    }> = [...selectedItems];
+
+    const trimmedName = productName.trim();
+    if (trimmedName) {
+      const parsedQty = Math.floor(Number(inlineQty) || 0);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        toast.error('Quantity must be greater than 0.');
+        return;
+      }
+      batch.push({
+        name: trimmedName,
+        category: productCategory,
+        quantity: parsedQty,
+        matchedProductId: selectedProductStock.bestProduct?.id,
+      });
+    }
+
+    if (batch.length === 0) {
+      toast.error('Please select or enter at least one Product Name.');
       return;
     }
 
+    const resolvedDate = date || todayISO();
     const resolvedCourier = courierSelect || COURIER_PRESETS[0];
+    const resolvedInvoice = trimmedOrder || generateNextInvoiceNo(state.sales);
+    const existingCodes = new Set(state.products.map((p) => p.code.toUpperCase()));
+    const createdByKey = new Map<string, string>();
+    let totalUnitsRecorded = 0;
 
-    let resolvedProductId = selectedProductStock.bestProduct?.id;
-    if (!resolvedProductId) {
-      const createdProd = addProduct({
-        date: date || todayISO(),
-        code: trimmedOrder,
-        name: trimmedName,
-        category: productCategory,
-        unit: 'piece',
-        openingStock: 0,
-        lowStockLimit: 15,
+    for (const item of batch) {
+      let resolvedProductId = item.matchedProductId;
+      if (!resolvedProductId) {
+        const key = `${item.name.toLowerCase()}::${item.category}`;
+        resolvedProductId = createdByKey.get(key);
+        if (!resolvedProductId) {
+          const matchedOption = ALL_GARMENT_OPTIONS.find(
+            (opt) => opt.name.toLowerCase() === item.name.toLowerCase(),
+          );
+          const prefix = matchedOption?.codePrefix ?? 'OUT';
+          let resolvedCode = trimmedOrder;
+          if (!resolvedCode || existingCodes.has(resolvedCode.toUpperCase())) {
+            let seq = state.products.length + 1;
+            resolvedCode = `${prefix}-${String(seq).padStart(3, '0')}`;
+            while (existingCodes.has(resolvedCode.toUpperCase())) {
+              seq += 1;
+              resolvedCode = `${prefix}-${String(seq).padStart(3, '0')}`;
+            }
+          }
+          existingCodes.add(resolvedCode.toUpperCase());
+          const createdProd = addProduct({
+            date: resolvedDate,
+            code: resolvedCode,
+            name: item.name,
+            category: item.category,
+            unit: 'piece',
+            openingStock: 0,
+            lowStockLimit: 15,
+          });
+          resolvedProductId = createdProd.id;
+          createdByKey.set(key, resolvedProductId);
+        }
+      }
+
+      addSale({
+        date: resolvedDate,
+        invoiceNo: resolvedInvoice,
+        customerId: customers[0]?.id ?? '',
+        productId: resolvedProductId,
+        quantity: item.quantity,
+        salesperson: knownSalespersons[0] ?? 'Salma Rahman',
+        courier: resolvedCourier,
+        trackingNo: trackingNo.trim() || undefined,
+        note: note.trim() || undefined,
       });
-      resolvedProductId = createdProd.id;
+      totalUnitsRecorded += item.quantity;
     }
 
-    const created = addSale({
-      date: date || todayISO(),
-      invoiceNo: trimmedOrder || generateNextInvoiceNo(state.sales),
-      customerId: customers[0]?.id ?? '',
-      productId: resolvedProductId,
-      quantity: qtyNum,
-      salesperson: knownSalespersons[0] ?? 'Salma Rahman',
-      courier: resolvedCourier,
-      trackingNo: trackingNo.trim() || undefined,
-      note: note.trim() || undefined,
-    });
-
-    toast.success(
-      `Stock Out ${created.invoiceNo} recorded (−${created.quantity} pcs via ${resolvedCourier})`,
-    );
+    if (batch.length === 1) {
+      toast.success(
+        `Stock Out ${resolvedInvoice} recorded (−${totalUnitsRecorded} pcs via ${resolvedCourier})`,
+      );
+    } else {
+      toast.success(
+        `Stock Out ${resolvedInvoice} recorded (${batch.length} products, −${totalUnitsRecorded.toLocaleString('en-IN')} pcs via ${resolvedCourier})`,
+      );
+    }
     onOpenChange(false);
   };
 
@@ -259,9 +417,40 @@ export function NewSaleDialog({
                   }}
                   placeholder="Select or type product name..."
                   autoComplete="off"
-                  className="rounded-xl pr-9"
-                  required
+                  className={`rounded-xl ${productName.trim() ? 'pr-36' : 'pr-9'}`}
+                  required={selectedItems.length === 0}
                 />
+                {productName.trim() && (
+                  <div className="absolute right-8 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                    <input
+                      type="number"
+                      min={1}
+                      step="1"
+                      aria-label="Stock out product quantity"
+                      value={inlineQty}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onChange={(e) => setInlineQty(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleQueueCurrentProduct();
+                        }
+                      }}
+                      placeholder="Qty"
+                      className="h-6 w-16 rounded-lg border border-input bg-secondary/70 px-1.5 text-center text-xs font-medium tabular-nums text-foreground outline-none focus:border-primary"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Add selected product"
+                      title="Add product to list"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleQueueCurrentProduct}
+                      className="grid h-6 w-6 cursor-pointer place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   aria-label="Toggle product list"
@@ -327,6 +516,45 @@ export function NewSaleDialog({
                   </div>
                 )}
               </div>
+
+              {selectedItems.length > 0 && (
+                <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                    <span>Selected Products ({selectedItems.length})</span>
+                    <span className="tabular-nums text-foreground">
+                      Total: {queuedOutTotal.toLocaleString('en-IN')} pcs
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
+                      >
+                        {item.code && (
+                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                            {item.code}
+                          </span>
+                        )}
+                        <span className="font-medium text-foreground">{item.name}</span>
+                        <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
+                          −{item.quantity} pcs
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() =>
+                            setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
+                          }
+                          className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -372,24 +600,22 @@ export function NewSaleDialog({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <Label htmlFor="out-qty">Quantity Out *</Label>
-                <span className="rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+              <Label htmlFor="out-qty">Stock *</Label>
+              <div
+                id="out-qty"
+                className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input bg-secondary/40 px-3 shadow-sm"
+              >
+                <span className="truncate rounded-full bg-lime-soft px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
                   {productName.trim()
                     ? `${productName.trim()} (${productCategory}): ${availableStock.toLocaleString('en-IN')} pcs`
                     : `${productCategory}: ${availableStock.toLocaleString('en-IN')} pcs`}
                 </span>
+                {selectedItems.length > 0 && (
+                  <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+                    −{queuedOutTotal.toLocaleString('en-IN')} pcs
+                  </span>
+                )}
               </div>
-              <Input
-                id="out-qty"
-                type="number"
-                min={1}
-                step="1"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                className="rounded-xl tabular-nums"
-                required
-              />
             </div>
 
             <div className="space-y-1.5">
@@ -409,14 +635,15 @@ export function NewSaleDialog({
             </div>
           </div>
 
-          {exceedsStock && (
+          {stockExceedWarning && (
             <div className="flex items-start gap-2.5 rounded-2xl bg-peach-soft px-3.5 py-2.5 text-xs text-peach">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold">Quantity exceeds current stock!</p>
                 <p className="opacity-90">
-                  Requested {qtyNum} pcs, but only {availableStock} pcs available in inventory. You
-                  can still proceed if stock is being reconciled.
+                  Requested {stockExceedWarning.requested} pcs, but only{' '}
+                  {stockExceedWarning.available} pcs available in inventory. You can still proceed
+                  if stock is being reconciled.
                 </p>
               </div>
             </div>
@@ -457,7 +684,9 @@ export function NewSaleDialog({
               Cancel
             </Button>
             <Button type="submit" className="rounded-full px-6">
-              Save Stock Out
+              {selectedItems.length + (productName.trim() ? 1 : 0) > 1
+                ? `Save ${selectedItems.length + (productName.trim() ? 1 : 0)} Stock Out`
+                : 'Save Stock Out'}
             </Button>
           </DialogFooter>
         </form>
@@ -529,14 +758,31 @@ export function SalesPage() {
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [state.sales]);
 
-  const courierSummary = useMemo(
-    () =>
-      calcCourierSummary(
-        state,
-        dateFilter ? { from: dateFilter, to: dateFilter } : undefined,
-      ),
-    [state, dateFilter],
-  );
+  const courierSummary = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filteredForCourier = state.sales.filter((s) => {
+      if (salespersonFilter !== 'all' && s.salesperson !== salespersonFilter) return false;
+      if (!q) return true;
+      const saleCourier = s.courier?.trim() || 'Direct Pickup';
+      const customer = partyById[s.customerId];
+      const product = productById[s.productId];
+      return (
+        s.invoiceNo.toLowerCase().includes(q) ||
+        s.salesperson.toLowerCase().includes(q) ||
+        saleCourier.toLowerCase().includes(q) ||
+        (s.trackingNo?.toLowerCase().includes(q) ?? false) ||
+        (s.note?.toLowerCase().includes(q) ?? false) ||
+        (customer?.name.toLowerCase().includes(q) ?? false) ||
+        (customer?.shopName.toLowerCase().includes(q) ?? false) ||
+        (product?.name.toLowerCase().includes(q) ?? false) ||
+        (product?.code.toLowerCase().includes(q) ?? false)
+      );
+    });
+    return calcCourierSummary(
+      { ...state, sales: filteredForCourier },
+      dateFilter ? { from: dateFilter, to: dateFilter } : undefined,
+    );
+  }, [state, dateFilter, search, salespersonFilter, partyById, productById]);
 
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -690,6 +936,29 @@ export function SalesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="date"
+                aria-label="Filter stock out by date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
+              />
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                title="Clear date filter"
+                className="inline-flex h-9 items-center gap-1 rounded-full border bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-card hover:text-foreground sm:h-10"
+              >
+                <X className="size-3.5" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
           <Button
             variant="outline"
             onClick={handleExportPDF}
@@ -985,31 +1254,6 @@ export function SalesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5">
-                  <div className="relative">
-                    <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <Input
-                      type="date"
-                      aria-label="Filter by date"
-                      value={dateFilter}
-                      onChange={(e) => setDateFilter(e.target.value)}
-                      className="pl-8 w-[155px] rounded-xl text-xs sm:text-sm"
-                    />
-                  </div>
-                  {dateFilter && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDateFilter('')}
-                      className="h-9 px-2.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="h-3.5 w-3.5 mr-1" />
-                      Clear
-                    </Button>
-                  )}
-                </div>
-
                 <Select value={salespersonFilter} onValueChange={setSalespersonFilter}>
                   <SelectTrigger className="w-full sm:w-[180px] rounded-xl text-xs sm:text-sm">
                     <SelectValue placeholder="All Salespersons" />

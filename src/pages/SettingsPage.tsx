@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import {
   Building2,
   Check,
@@ -23,32 +23,12 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { exportToPDF, todayISO } from "@/lib/format";
+import { changeAdminCredentials, getAdminUsername } from "@/lib/auth";
 import { getRoleMeta } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
-import type { Role } from "@/types/erp";
-
-const ROLES: Role[] = ["owner", "manager", "salesperson"];
-
-const PERMISSION_MATRIX: Array<{
-  capability: string;
-  owner: "Full" | "View" | "No";
-  manager: "Full" | "View" | "No";
-  salesperson: "Full" | "View" | "No";
-}> = [
-  { capability: "Dashboard & Stock KPIs", owner: "Full", manager: "View", salesperson: "View" },
-  { capability: "Notifications & Stock Alerts", owner: "Full", manager: "Full", salesperson: "Full" },
-  { capability: "Products Catalog (CN Numbers)", owner: "Full", manager: "Full", salesperson: "View" },
-  { capability: "Stock Ledger & Damage Log", owner: "Full", manager: "Full", salesperson: "View" },
-  { capability: "Stock Out (Dispatch)", owner: "Full", manager: "Full", salesperson: "Full" },
-  { capability: "Stock In (Receiving)", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Customer & Supplier Returns", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Customers & Suppliers Directory", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Inventory Reports (PDF)", owner: "Full", manager: "Full", salesperson: "No" },
-  { capability: "Company Setup & Role Admin", owner: "Full", manager: "No", salesperson: "No" },
-];
 
 export function SettingsPage() {
-  const { state, updateCompany, setRole, resetDemoData } = useErp();
+  const { state, updateCompany, resetDemoData } = useErp();
 
   const [name, setName] = useState(state.company.name);
   const [tagline, setTagline] = useState(state.company.tagline);
@@ -77,7 +57,7 @@ export function SettingsPage() {
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setLogoDataUrl(reader.result);
-        toast.success("Logo preview loaded — click Save Changes to apply");
+        toast.success("Logo preview loaded â€” click Save Changes to apply");
       }
     };
     reader.readAsDataURL(file);
@@ -105,6 +85,30 @@ export function SettingsPage() {
     toast.success("Demo data restored to initial state");
   };
 
+  const [credUsername, setCredUsername] = useState("");
+  const [credCurrent, setCredCurrent] = useState("");
+  const [credNew, setCredNew] = useState("");
+
+  useEffect(() => {
+    setCredUsername(getAdminUsername());
+  }, []);
+
+  const handleChangeCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const result = await changeAdminCredentials({
+      currentPassword: credCurrent,
+      newUsername: credUsername,
+      newPassword: credNew,
+    });
+    if (result.ok) {
+      setCredCurrent("");
+      setCredNew("");
+      toast.success("Admin login updated");
+    } else {
+      toast.error(result.error);
+    }
+  };
+
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
@@ -113,7 +117,7 @@ export function SettingsPage() {
             Settings
           </h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Company identity, branding, and role-based inventory access control.
+            Company identity, branding, and Owner (Admin) access.
           </p>
         </div>
         <button
@@ -131,8 +135,6 @@ export function SettingsPage() {
                 ["Phone", state.company.phone],
                 ["Active Role", getRoleMeta(state.currentRole).label],
                 ["Owner Access", getRoleMeta("owner").description],
-                ["Manager Access", getRoleMeta("manager").description],
-                ["Staff / Salesperson Access", getRoleMeta("salesperson").description],
               ],
               company: state.company,
               orientation: "portrait",
@@ -258,89 +260,55 @@ export function SettingsPage() {
         </div>
       </form>
 
-      {/* Section 2: User Access & Role Simulator */}
+      {/* Section 2: Owner (Admin) Access */}
       <section className="card-surface p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-          <div className="flex items-center gap-3">
-            <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-peach-soft sm:size-10">
-              <Shield className="size-4 text-peach sm:size-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold sm:text-lg">
-                User Access &amp; Role Simulator
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Switch active role to preview sidebar access and inventory permissions
-              </p>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-peach-soft sm:size-10">
+            <Shield className="size-4 text-peach sm:size-5" />
           </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold sm:text-lg">Owner (Admin) Access</h2>
+            <p className="text-xs text-muted-foreground">{getRoleMeta(state.currentRole).description}</p>
+          </div>
+          <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+            <Check className="size-3" /> Active
+          </span>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:mt-5 sm:gap-4 md:grid-cols-3">
-          {ROLES.map((r) => {
-            const meta = getRoleMeta(r);
-            const active = state.currentRole === r;
-            return (
-              <button
-                key={r}
-                type="button"
-                onClick={() => {
-                  setRole(r);
-                  toast.success(`Switched active role to ${meta.label}`);
-                }}
-                className={`flex flex-col rounded-2xl border p-3.5 text-left transition sm:p-4 ${
-                  active
-                    ? "border-primary bg-lime-soft/50 ring-2 ring-primary/20"
-                    : "bg-card hover:bg-muted/60"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">{meta.label}</span>
-                  {active ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
-                      <Check className="size-3" /> Active
-                    </span>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">Click to switch</span>
-                  )}
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                  {meta.description}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Permission Matrix */}
-        <div className="mt-5 overflow-x-auto sm:mt-6">
-          <table className="w-full min-w-[520px] text-left text-xs sm:text-sm">
-            <thead className="border-b text-[11px] uppercase text-muted-foreground sm:text-xs">
-              <tr>
-                <th className="py-2.5 pr-4">Module / Capability</th>
-                <th className="py-2.5 px-3 text-center">Owner</th>
-                <th className="py-2.5 px-3 text-center">Manager</th>
-                <th className="py-2.5 pl-3 text-center">Staff / Sales</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {PERMISSION_MATRIX.map((row) => (
-                <tr key={row.capability}>
-                  <td className="py-2.5 pr-4 font-medium">{row.capability}</td>
-                  <td className="py-2.5 px-3 text-center">
-                    <AccessPill level={row.owner} />
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <AccessPill level={row.manager} />
-                  </td>
-                  <td className="py-2.5 pl-3 text-center">
-                    <AccessPill level={row.salesperson} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <form onSubmit={handleChangeCredentials} className="mt-5 grid gap-3 border-t pt-4 sm:grid-cols-4">
+          <input
+            value={credUsername}
+            onChange={(e) => setCredUsername(e.target.value)}
+            placeholder="Admin username"
+            autoComplete="username"
+            required
+            className="w-full rounded-xl border bg-background px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+          />
+          <input
+            type="password"
+            value={credCurrent}
+            onChange={(e) => setCredCurrent(e.target.value)}
+            placeholder="Current password"
+            autoComplete="current-password"
+            required
+            className="w-full rounded-xl border bg-background px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+          />
+          <input
+            type="password"
+            value={credNew}
+            onChange={(e) => setCredNew(e.target.value)}
+            placeholder="New password (min 8)"
+            autoComplete="new-password"
+            required
+            className="w-full rounded-xl border bg-background px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+          />
+          <button
+            type="submit"
+            className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary/90"
+          >
+            Update login
+          </button>
+        </form>
       </section>
 
       {/* Section 3: Reset Demo Data */}
@@ -381,27 +349,5 @@ export function SettingsPage() {
         </AlertDialog>
       </section>
     </div>
-  );
-}
-
-function AccessPill({ level }: { level: "Full" | "View" | "No" }) {
-  if (level === "Full") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-lime-soft px-2.5 py-0.5 text-xs font-medium text-foreground">
-        <Check className="size-3 text-success" /> Full
-      </span>
-    );
-  }
-  if (level === "View") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-        View
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-peach-soft/60 px-2.5 py-0.5 text-xs font-medium text-peach">
-      <X className="size-3" /> Restricted
-    </span>
   );
 }

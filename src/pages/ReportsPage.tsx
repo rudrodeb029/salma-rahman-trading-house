@@ -151,7 +151,7 @@ export function ReportsPage() {
         isOutOfStock: st?.isOutOfStock ?? false,
       };
     });
-    const totalUnits = rows.reduce((s, r) => s + Math.max(0, r.currentStock), 0);
+    const totalUnits = rows.reduce((s, r) => s + r.currentStock, 0);
     const lowStockRows = rows.filter((r) => r.isLowStock);
     const outOfStockCount = rows.filter((r) => r.isOutOfStock).length;
     return { rows, totalUnits, lowStockRows, outOfStockCount };
@@ -567,7 +567,7 @@ export function ReportsPage() {
           { label: "Stock Out", value: `-${dailyData.summary.stockOut} pcs` },
           {
             label: "Returns",
-            value: `${dailyData.summary.customerReturns + dailyData.summary.supplierReturns} pcs`,
+            value: `${dailyData.summary.customerReturns - dailyData.summary.supplierReturns >= 0 ? "+" : ""}${dailyData.summary.customerReturns - dailyData.summary.supplierReturns} pcs`,
           },
           {
             label: "Damaged",
@@ -842,7 +842,8 @@ export function ReportsPage() {
             <div className="card-surface min-w-0 p-3.5 sm:p-5">
               <p className="truncate text-[11px] text-muted-foreground sm:text-xs">Returns</p>
               <p className="mt-1.5 truncate text-lg font-semibold tabular-nums text-success sm:mt-2 sm:text-2xl">
-                +{dailyData.summary.customerReturns} pcs
+                {dailyData.summary.customerReturns - dailyData.summary.supplierReturns >= 0 ? "+" : "−"}
+                {Math.abs(dailyData.summary.customerReturns - dailyData.summary.supplierReturns)} pcs
               </p>
             </div>
             <div className="card-surface min-w-0 p-3.5 sm:p-5">
@@ -1143,7 +1144,7 @@ export function ReportsPage() {
                       <th className="py-2.5 pr-3">Date</th>
                       <th className="py-2.5 px-2.5 text-right">Stock In (+pcs)</th>
                       <th className="py-2.5 px-2.5 text-right">Stock Out (−pcs)</th>
-                      <th className="py-2.5 px-2.5 text-right">Returns (+pcs)</th>
+                      <th className="py-2.5 px-2.5 text-right">Returns (±pcs)</th>
                       <th className="py-2.5 px-2.5 text-right">Damaged (−pcs)</th>
                       <th className="py-2.5 px-2.5 text-right">Net Change</th>
                       <th className="py-2.5 px-2.5 text-right">Closing Stock</th>
@@ -1167,9 +1168,26 @@ export function ReportsPage() {
                           <td className="py-2.5 px-2.5 text-right text-peach">
                             {day.stockOutUnits > 0 ? `−${day.stockOutUnits}` : "—"}
                           </td>
-                          <td className="py-2.5 px-2.5 text-right text-success">
-                            {day.customerReturnsUnits > 0 ? `+${day.customerReturnsUnits}` : "—"}
-                          </td>
+                          {(() => {
+                            const netReturns = day.customerReturnsUnits - day.supplierReturnsUnits;
+                            return (
+                              <td
+                                className={`py-2.5 px-2.5 text-right ${
+                                  netReturns > 0
+                                    ? "text-success"
+                                    : netReturns < 0
+                                      ? "text-peach"
+                                      : "text-muted-foreground"
+                                }`}
+                              >
+                                {netReturns > 0
+                                  ? `+${netReturns}`
+                                  : netReturns < 0
+                                    ? `−${Math.abs(netReturns)}`
+                                    : "—"}
+                              </td>
+                            );
+                          })()}
                           <td className="py-2.5 px-2.5 text-right text-destructive">
                             {day.damagedUnits > 0 ? `−${day.damagedUnits}` : "—"}
                           </td>
@@ -1227,9 +1245,21 @@ export function ReportsPage() {
                       <td className="py-3 px-2.5 text-right text-peach">
                         −{dailyGrandTotals.stockOutUnits.toLocaleString("en-IN")}
                       </td>
-                      <td className="py-3 px-2.5 text-right text-success">
-                        +{dailyGrandTotals.customerReturnsUnits.toLocaleString("en-IN")}
-                      </td>
+                      {(() => {
+                        const netGrandReturns =
+                          dailyGrandTotals.customerReturnsUnits -
+                          dailyGrandTotals.supplierReturnsUnits;
+                        return (
+                          <td
+                            className={`py-3 px-2.5 text-right ${
+                              netGrandReturns >= 0 ? "text-success" : "text-peach"
+                            }`}
+                          >
+                            {netGrandReturns >= 0 ? "+" : "−"}
+                            {Math.abs(netGrandReturns).toLocaleString("en-IN")}
+                          </td>
+                        );
+                      })()}
                       <td className="py-3 px-2.5 text-right text-destructive">
                         −{dailyGrandTotals.damagedUnits.toLocaleString("en-IN")}
                       </td>
@@ -1614,16 +1644,18 @@ export function ReportsPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setCourierFrom("2026-11-01");
-                    setCourierTo("2026-11-30");
+                    const ym = todayISO().slice(0, 7);
+                    setCourierFrom(`${ym}-01`);
+                    setCourierTo(`${ym}-31`);
                   }}
                   className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
-                    courierFrom === "2026-11-01" && courierTo === "2026-11-30"
+                    courierFrom === `${todayISO().slice(0, 7)}-01` &&
+                    courierTo === `${todayISO().slice(0, 7)}-31`
                       ? "border-primary bg-primary text-primary-foreground"
                       : "bg-muted hover:bg-accent"
                   }`}
                 >
-                  Nov 2026
+                  This Month
                 </button>
                 <button
                   type="button"

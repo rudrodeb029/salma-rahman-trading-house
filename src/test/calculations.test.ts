@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { createSeedState } from '@/data/seed';
 import {
   calcAlerts,
@@ -464,6 +464,94 @@ describe('Pure Product & Stock Calculations', () => {
     expect(seedDaily.length).toBeGreaterThan(10);
     expect(seedDaily[0]?.closingStockOnDate).toBe(calcStockTotals(seed).currentStock);
   });
+
+  it('keeps calcStockTotals and calcStockPeriodSummary consistent when products and exchanges are added or deleted', () => {
+    const state = createEmptyState();
+    const p1: Product = {
+      id: 'p1',
+      code: 'TS-01',
+      name: 'T-Shirt',
+      category: 'T-Shirt',
+      brand: 'SR',
+      size: 'M',
+      color: 'Black',
+      unit: 'piece',
+      lowStockLimit: 5,
+      openingStock: 20,
+    };
+    const p2: Product = {
+      id: 'p2',
+      code: 'PT-01',
+      name: 'Pant',
+      category: 'Pant',
+      brand: 'SR',
+      size: '32',
+      color: 'Navy',
+      unit: 'dozen',
+      lowStockLimit: 5,
+      openingStock: 10,
+    };
+    state.products = [p1, p2];
+    state.purchases = [
+      { id: 'pur1', date: '2026-11-01', billNo: 'IN-1', supplierId: 's1', productId: 'p1', quantity: 10 },
+      { id: 'pur2', date: '2026-11-01', billNo: 'IN-2', supplierId: 's1', productId: 'p2', quantity: 5 },
+    ];
+    state.sales = [
+      { id: 'sal1', date: '2026-11-02', invoiceNo: 'OUT-1', customerId: 'c1', productId: 'p1', quantity: 4, salesperson: 'A' },
+      { id: 'sal2', date: '2026-11-02', invoiceNo: 'OUT-2', customerId: 'c1', productId: 'p2', quantity: 3, salesperson: 'A' },
+    ];
+
+    // Add an exchange: customer returns p1 (qty 2) and receives p2 (qty 2) via EX-OUT-1
+    state.returns.push({
+      id: 'ret-ex-1',
+      date: '2026-11-03',
+      type: 'sales_return',
+      originalRef: 'OUT-1',
+      productId: 'p1',
+      quantity: 2,
+      reason: '[Exchange -> Pant] Size swap',
+    });
+    state.sales.push({
+      id: 'sal-ex-1',
+      date: '2026-11-03',
+      invoiceNo: 'EX-OUT-1',
+      customerId: 'c1',
+      productId: 'p2',
+      quantity: 2,
+      salesperson: 'A',
+    });
+
+    const totalsWithExchange = calcStockTotals(state);
+    const periodWithExchange = calcStockPeriodSummary(state);
+    expect(totalsWithExchange.currentStock).toBe(totalsWithExchange.opening + periodWithExchange.netMovement);
+    expect(calcDailyTotalsByDate(state)[0]?.closingStockOnDate).toBe(totalsWithExchange.currentStock);
+
+    // Delete the exchange pair (both return and EX- sale)
+    state.returns = state.returns.filter((r) => r.id !== 'ret-ex-1');
+    state.sales = state.sales.filter((s) => s.id !== 'sal-ex-1');
+
+    const totalsAfterExchangeDelete = calcStockTotals(state);
+    const periodAfterExchangeDelete = calcStockPeriodSummary(state);
+    expect(totalsAfterExchangeDelete.currentStock).toBe(
+      totalsAfterExchangeDelete.opening + periodAfterExchangeDelete.netMovement,
+    );
+
+    // Delete p2 and its referencing transactions (matching deleteProduct)
+    state.products = state.products.filter((p) => p.id !== 'p2');
+    state.purchases = state.purchases.filter((pur) => pur.productId !== 'p2');
+    state.sales = state.sales.filter((sal) => sal.productId !== 'p2');
+    state.returns = state.returns.filter((ret) => ret.productId !== 'p2');
+    state.damages = state.damages.filter((dmg) => dmg.productId !== 'p2');
+
+    const totalsAfterProductDelete = calcStockTotals(state);
+    const periodAfterProductDelete = calcStockPeriodSummary(state);
+    expect(totalsAfterProductDelete.totalSkus).toBe(1);
+    expect(totalsAfterProductDelete.currentStock).toBe(20 + 10 - 4);
+    expect(totalsAfterProductDelete.currentStock).toBe(
+      totalsAfterProductDelete.opening + periodAfterProductDelete.netMovement,
+    );
+    expect(calcDailyTotalsByDate(state)[0]?.closingStockOnDate).toBe(totalsAfterProductDelete.currentStock);
+  });
 });
 
 describe('Seed Data Integrity & RBAC', () => {
@@ -493,30 +581,12 @@ describe('Seed Data Integrity & RBAC', () => {
     }
   });
 
-  it('enforces Owner (11 pages), Manager (10 pages), and Salesperson (5 pages) RBAC rules', () => {
+  it('keeps Owner (Admin) as the only role with full access to all 11 sections', () => {
     expect(getAllowedPages('owner').length).toBe(11);
-    expect(getAllowedPages('manager').length).toBe(10);
-    expect(getAllowedPages('salesperson').length).toBe(5);
-
     expect(canAccessPage('owner', 'settings')).toBe(true);
-    expect(canAccessPage('manager', 'settings')).toBe(false);
-    expect(canAccessPage('manager', 'reports')).toBe(true);
-    expect(canAccessPage('manager', 'purchases')).toBe(true);
-
-    expect(canAccessPage('salesperson', 'dashboard')).toBe(true);
-    expect(canAccessPage('salesperson', 'products')).toBe(true);
-    expect(canAccessPage('salesperson', 'stock')).toBe(true);
-    expect(canAccessPage('salesperson', 'sales')).toBe(true);
-    expect(canAccessPage('salesperson', 'purchases')).toBe(false);
-    expect(canAccessPage('salesperson', 'reports')).toBe(false);
-
+    expect(canAccessPage('owner', 'damages')).toBe(true);
+    expect(canAccessPage('owner', 'exchanges')).toBe(true);
     expect(canMutate('owner', 'settings')).toBe(true);
-    expect(canMutate('manager', 'products')).toBe(true);
-    expect(canMutate('manager', 'settings')).toBe(false);
-    expect(canMutate('salesperson', 'sales')).toBe(true);
-    expect(canMutate('salesperson', 'products')).toBe(false);
-    expect(canMutate('salesperson', 'stock')).toBe(false);
-
     expect(getRoleMeta('owner').shortLabel).toBe('Owner');
   });
 });
