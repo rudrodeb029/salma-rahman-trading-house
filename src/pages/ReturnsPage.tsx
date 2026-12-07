@@ -52,7 +52,7 @@ const REASON_CHIPS: string[] = [
   'Stitching defect',
   'Damaged in transit',
   'Quality issue',
-  'Customer return',
+  'Order return',
 ];
 
 function isExchangeReturn(ret: ReturnEntry): boolean {
@@ -306,6 +306,7 @@ export function ReturnsPage() {
   const [selectedItems, setSelectedItems] = useState<
     Array<{
       id: string;
+      orderNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
@@ -377,6 +378,12 @@ export function ReturnsPage() {
   const totalReturnCount = selectedItems.length + (productName.trim() ? 1 : 0);
 
   const handleQueueCurrentProduct = () => {
+    const stampedOrder = orderRef.trim().toUpperCase();
+    if (!stampedOrder) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('ret-order-ref')?.focus();
+      return;
+    }
     const trimmedName = productName.trim();
     if (!trimmedName) {
       toast.error('Please select or type a product name before ticking.');
@@ -387,15 +394,35 @@ export function ReturnsPage() {
       toast.error('Quantity must be greater than 0.');
       return;
     }
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        id: `${trimmedName}-${Date.now()}-${prev.length}`,
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-      },
-    ]);
+    const itemKey = `${stampedOrder}::${trimmedName.toLowerCase()}`;
+    setSelectedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.orderNumber === stampedOrder &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: productCategory,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          orderNumber: stampedOrder,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+        },
+      ];
+    });
     setProductName('');
     setInlineQty('1');
   };
@@ -475,13 +502,20 @@ export function ReturnsPage() {
     const trimmedReason = reason.trim();
     const resolvedDate = date || todayISO();
 
-    if (!trimmedRef) {
-      toast.error('Please enter Order Number.');
+    if (selectedItems.length === 0 && !trimmedRef) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('ret-order-ref')?.focus();
       return;
     }
 
-    const batch: Array<{ name: string; category: ProductCategory; quantity: number }> = [
+    const batch: Array<{
+      orderNumber: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }> = [
       ...selectedItems.map((item) => ({
+        orderNumber: item.orderNumber,
         name: item.name,
         category: item.category,
         quantity: item.quantity,
@@ -489,16 +523,35 @@ export function ReturnsPage() {
     ];
 
     if (trimmedName) {
+      if (!trimmedRef) {
+        toast.error('Please enter an Order Number before selecting a product.');
+        document.getElementById('ret-order-ref')?.focus();
+        return;
+      }
       const activeQty = Math.floor(Number(inlineQty) || 0);
       if (activeQty <= 0) {
         toast.error('Quantity must be greater than 0.');
         return;
       }
-      batch.push({
-        name: trimmedName,
-        category: productCategory,
-        quantity: activeQty,
-      });
+      const existingIdx = batch.findIndex(
+        (item) =>
+          item.orderNumber === trimmedRef &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? batch[existingIdx] : undefined;
+      if (existingItem) {
+        batch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + activeQty,
+        };
+      } else {
+        batch.push({
+          orderNumber: trimmedRef,
+          name: trimmedName,
+          category: productCategory,
+          quantity: activeQty,
+        });
+      }
     }
 
     if (batch.length === 0) {
@@ -525,7 +578,7 @@ export function ReturnsPage() {
       if (!resolvedProductId) {
         const code = generateUniqueProductCode(
           allProducts,
-          trimmedRef,
+          item.orderNumber,
           item.name,
           extraUsedCodes,
         );
@@ -546,7 +599,7 @@ export function ReturnsPage() {
       addReturn({
         date: resolvedDate,
         type: 'sales_return',
-        originalRef: trimmedRef,
+        originalRef: item.orderNumber,
         productId: resolvedProductId,
         quantity: item.quantity,
         reason: trimmedReason,
@@ -555,10 +608,10 @@ export function ReturnsPage() {
 
     const totalAdded = batch.reduce((sum, item) => sum + item.quantity, 0);
     if (batch.length === 1) {
-      toast.success(`Customer return recorded (+${totalAdded} pcs added back to stock)`);
+      toast.success(`Return recorded (+${totalAdded} pcs added back to stock)`);
     } else {
       toast.success(
-        `Recorded ${batch.length} customer returns (+${totalAdded.toLocaleString('en-IN')} pcs added back to stock)`,
+        `Recorded ${batch.length} returns (+${totalAdded.toLocaleString('en-IN')} pcs added back to stock)`,
       );
     }
     setDialogOpen(false);
@@ -581,7 +634,7 @@ export function ReturnsPage() {
       const prod = productById[r.productId];
       return [
         formatDate(r.date),
-        'Customer Return',
+        'Stock Return',
         r.originalRef,
         prod ? `${prod.code} - ${prod.name}` : r.productId,
         `+${r.quantity} pcs`,
@@ -595,7 +648,7 @@ export function ReturnsPage() {
         '',
         '',
         `+${custQty} pcs`,
-        `Customer Returns +${custQty} pcs`,
+        `Total Returns +${custQty} pcs`,
       ]);
     }
 
@@ -607,7 +660,7 @@ export function ReturnsPage() {
       rows,
       company: state.company,
       summary: [
-        { label: 'Customer Returns (+)', value: `+${custQty} pcs`, tone: 'success' },
+        { label: 'Returns (+)', value: `+${custQty} pcs`, tone: 'success' },
         { label: 'Total Records', value: `${items.length}` },
       ],
       orientation: 'landscape',
@@ -618,23 +671,23 @@ export function ReturnsPage() {
     const scopeParts: string[] = [`${filteredReturns.length} record(s)`];
     if (dateFilter) scopeParts.push(`Date: ${formatDate(dateFilter)}`);
     exportReturnsList(filteredReturns, {
-      filename: `customer-returns-${dateFilter || todayISO()}`,
+      filename: `returns-${dateFilter || todayISO()}`,
       title: dateFilter
-        ? `Customer Returns — ${formatDate(dateFilter)}`
-        : 'Customer Returns Register',
+        ? `Returns — ${formatDate(dateFilter)}`
+        : 'Returns Register',
       subtitle: `${scopeParts.join(' • ')} • Pure unit quantities`,
     });
-    toast.success(`Opened Customer Returns PDF (${filteredReturns.length} entries)`);
+    toast.success(`Opened Returns PDF (${filteredReturns.length} entries)`);
   };
 
   const handleExportDayPDF = (dayDate: string) => {
     const dayItems = customerReturns.filter((r) => r.date === dayDate);
     exportReturnsList(dayItems, {
-      filename: `customer-returns-${dayDate}`,
-      title: `Daily Customer Returns Report — ${formatDate(dayDate)}`,
+      filename: `returns-${dayDate}`,
+      title: `Daily Returns Report — ${formatDate(dayDate)}`,
       subtitle: `${dayItems.length} record(s) on ${formatDate(dayDate)} • Pure unit quantities`,
     });
-    toast.success(`Opened Customer Returns PDF for ${formatDate(dayDate)}`);
+    toast.success(`Opened Returns PDF for ${formatDate(dayDate)}`);
   };
 
   return (
@@ -643,10 +696,10 @@ export function ReturnsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight">
-            Customer Returns
+            Returns
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Track customer returns (+stock added back to inventory).
+            Track returned garment orders (+stock added back to inventory).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -655,7 +708,7 @@ export function ReturnsPage() {
               <Calendar className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="date"
-                aria-label="Filter customer returns by date"
+                aria-label="Filter returns by date"
                 value={dateFilter}
                 onChange={(e) => setDateFilter(e.target.value)}
                 className="h-9 w-[172px] rounded-full border bg-card/90 pl-8 pr-3 text-xs font-medium text-foreground shadow-xs outline-none transition hover:bg-card focus:border-primary sm:h-10 sm:text-sm"
@@ -698,7 +751,7 @@ export function ReturnsPage() {
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Customer Returns (+Stock)
+              Returned Stock (+Stock)
             </span>
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
               <ArrowDownLeft className="h-4 w-4" />
@@ -731,7 +784,7 @@ export function ReturnsPage() {
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-muted-foreground" />
               <h2 className="text-xs sm:text-sm font-semibold">
-                Daily Customer Returns Totals
+                Daily Returns Totals
               </h2>
             </div>
             {dateFilter && (
@@ -751,7 +804,7 @@ export function ReturnsPage() {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Date</TableHead>
-                  <TableHead className="text-right">Customer Returns (+)</TableHead>
+                  <TableHead className="text-right">Returned (+)</TableHead>
                   <TableHead className="text-right">Net Stock Returned</TableHead>
                   <TableHead className="text-right">Export</TableHead>
                 </TableRow>
@@ -804,7 +857,7 @@ export function ReturnsPage() {
       <div className="card-surface p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="text-xs sm:text-sm font-semibold text-foreground">
-            Customer Returns ({filteredReturns.length})
+            Returns ({filteredReturns.length})
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
@@ -840,7 +893,7 @@ export function ReturnsPage() {
                     colSpan={canEdit ? 7 : 6}
                     className="text-center py-10 text-muted-foreground"
                   >
-                    No customer return records found.
+                    No return records found.
                   </TableCell>
                 </TableRow>
               ) : (
@@ -854,7 +907,7 @@ export function ReturnsPage() {
                       <TableCell className="whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-lime-soft text-success">
                           <ArrowDownLeft className="h-3 w-3" />
-                          Customer Return
+                          Stock Return
                         </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-semibold text-xs font-mono">
@@ -913,15 +966,15 @@ export function ReturnsPage() {
         </div>
       </div>
 
-      {/* Record Customer Return Dialog */}
+      {/* Record Return Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto rounded-3xl border-border bg-card p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold sm:text-xl">
-              Record Customer Return
+              Record Return
             </DialogTitle>
             <DialogDescription className="sr-only">
-              Record a customer return and add units back to stock.
+              Record a stock return and add units back to inventory.
             </DialogDescription>
           </DialogHeader>
 
@@ -951,7 +1004,7 @@ export function ReturnsPage() {
                     className={`rounded-xl font-mono uppercase ${
                       recentRefOptions.length > 0 ? 'pr-9' : ''
                     }`}
-                    required
+                    required={selectedItems.length === 0}
                   />
                   {recentRefOptions.length > 0 && (
                     <button
@@ -1027,6 +1080,11 @@ export function ReturnsPage() {
                   value={productName}
                   onChange={setProductName}
                   onSelectOption={(option) => {
+                    if (!orderRef.trim()) {
+                      toast.error('Please enter an Order Number before selecting a product.');
+                      document.getElementById('ret-order-ref')?.focus();
+                      return;
+                    }
                     setProductName(option.name);
                     setProductCategory(option.category);
                   }}
@@ -1047,19 +1105,19 @@ export function ReturnsPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {selectedItems.map((item) => (
                         <div
-                          key={item.id}
+                          key={`${item.orderNumber}::${item.name.toLowerCase()}`}
                           className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                         >
-                          <span className="text-[10px] font-medium text-muted-foreground">
-                            {item.category}
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {item.orderNumber}
                           </span>
                           <span className="font-medium text-foreground">{item.name}</span>
                           <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
-                            {item.quantity} pcs
+                            +{item.quantity} pcs
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.name}`}
+                            aria-label={`Remove ${item.orderNumber} ${item.name}`}
                             onClick={() =>
                               setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
                             }

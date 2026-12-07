@@ -38,10 +38,6 @@ export function ReportsPage() {
     () => new Map(state.products.map((p) => [p.id, p])),
     [state.products],
   );
-  const partyMap = useMemo(
-    () => new Map(state.parties.map((p) => [p.id, p])),
-    [state.parties],
-  );
 
   // Latest activity date across stock in/out/returns/damages
   const latestActivityDate = useMemo(() => {
@@ -104,7 +100,6 @@ export function ReportsPage() {
       .filter((p) => p.date === selectedDate)
       .map((p) => ({
         ...p,
-        supplierName: partyMap.get(p.supplierId)?.shopName ?? "Supplier",
         productName: prodMap.get(p.productId)?.name ?? p.productId,
         productCode: prodMap.get(p.productId)?.code ?? "",
       }));
@@ -112,7 +107,6 @@ export function ReportsPage() {
       .filter((s) => s.date === selectedDate)
       .map((s) => ({
         ...s,
-        customerName: partyMap.get(s.customerId)?.shopName ?? "Walk-in",
         productName: prodMap.get(s.productId)?.name ?? s.productId,
         productCode: prodMap.get(s.productId)?.code ?? "",
       }));
@@ -132,7 +126,7 @@ export function ReportsPage() {
       }));
 
     return { summary, stockInRows, stockOutRows, returnRows, damageRows };
-  }, [state, selectedDate, partyMap, prodMap]);
+  }, [state, selectedDate, prodMap]);
 
   // 2. Stock & Low Stock Report
   const stockReport = useMemo(() => {
@@ -188,8 +182,7 @@ export function ReportsPage() {
 
   // 4. Returns & Damage Loss Report
   const returnsDamageData = useMemo(() => {
-    let customerReturnPcs = 0;
-    let supplierReturnPcs = 0;
+    let returnPcs = 0;
     let damagedPcs = 0;
 
     const bySkuMap = new Map<
@@ -198,8 +191,7 @@ export function ReportsPage() {
         productId: string;
         code: string;
         name: string;
-        customerReturns: number;
-        supplierReturns: number;
+        returns: number;
         damaged: number;
       }
     >();
@@ -212,8 +204,7 @@ export function ReportsPage() {
         productId,
         code: p?.code ?? productId,
         name: p ? p.name : productId,
-        customerReturns: 0,
-        supplierReturns: 0,
+        returns: 0,
         damaged: 0,
       };
       bySkuMap.set(productId, entry);
@@ -221,13 +212,10 @@ export function ReportsPage() {
     };
 
     for (const r of state.returns) {
-      const row = ensureSku(r.productId);
       if (r.type === "sales_return") {
-        customerReturnPcs += r.quantity;
-        row.customerReturns += r.quantity;
-      } else {
-        supplierReturnPcs += r.quantity;
-        row.supplierReturns += r.quantity;
+        const row = ensureSku(r.productId);
+        returnPcs += r.quantity;
+        row.returns += r.quantity;
       }
     }
 
@@ -238,11 +226,7 @@ export function ReportsPage() {
     }
 
     const bySku = Array.from(bySkuMap.values()).sort(
-      (a, b) =>
-        b.damaged +
-        b.customerReturns +
-        b.supplierReturns -
-        (a.damaged + a.customerReturns + a.supplierReturns),
+      (a, b) => b.damaged + b.returns - (a.damaged + a.returns),
     );
 
     const returnLogs = [...state.returns]
@@ -262,8 +246,7 @@ export function ReportsPage() {
       }));
 
     return {
-      customerReturnPcs,
-      supplierReturnPcs,
+      returnPcs,
       damagedPcs,
       affectedSkus: bySku.length,
       bySku,
@@ -316,18 +299,17 @@ export function ReportsPage() {
       filename: `stock-in-${selectedDate}`,
       title: `Stock In — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.stockInRows.length} receipt(s) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Ref / Bill", "Supplier", "Product (CN Number)", "Quantity (pcs)", "Note"],
+      headers: ["Ref / Bill", "Product (CN Number)", "Quantity (pcs)", "Note"],
       rows: [
         ...(dailyData.stockInRows.length > 0
           ? dailyData.stockInRows.map((p) => [
               p.billNo,
-              p.supplierName,
               `${p.productName} (${p.productCode})`,
               `+${p.quantity}`,
               p.note ?? "—",
             ])
-          : [["—", "No stock received on this date", "—", "0", "—"]]),
-        ["TOTAL", "", `${dailyData.stockInRows.length} receipt(s)`, `+${totalQty} pcs`, ""],
+          : [["—", "No stock received on this date", "0", "—"]]),
+        ["TOTAL", `${dailyData.stockInRows.length} receipt(s)`, `+${totalQty} pcs`, ""],
       ],
       company: state.company,
       summary: [
@@ -346,19 +328,18 @@ export function ReportsPage() {
       filename: `stock-out-${selectedDate}`,
       title: `Stock Out — ${formatDate(selectedDate)}`,
       subtitle: `${dailyData.stockOutRows.length} dispatch(es) recorded on ${formatDate(selectedDate)}`,
-      headers: ["Ref / Slip", "Customer", "Product (CN Number)", "Courier", "Tracking ID", "Quantity (pcs)"],
+      headers: ["Ref / Slip", "Product (CN Number)", "Courier", "Tracking ID", "Quantity (pcs)"],
       rows: [
         ...(dailyData.stockOutRows.length > 0
           ? dailyData.stockOutRows.map((s) => [
               s.invoiceNo,
-              s.customerName,
               `${s.productName} (${s.productCode})`,
               s.courier?.trim() || "Direct Pickup",
               s.trackingNo?.trim() || "—",
               `-${s.quantity}`,
             ])
-          : [["—", "No stock dispatched on this date", "—", "—", "—", "0"]]),
-        ["TOTAL", "", `${dailyData.stockOutRows.length} dispatch(es)`, "", "", `-${totalQty} pcs`],
+          : [["—", "No stock dispatched on this date", "—", "—", "0"]]),
+        ["TOTAL", `${dailyData.stockOutRows.length} dispatch(es)`, "", "", `-${totalQty} pcs`],
       ],
       company: state.company,
       summary: [
@@ -372,13 +353,13 @@ export function ReportsPage() {
   };
 
   const handleExportSelectedReturnsPDF = () => {
-    const custRet = dailyData.returnRows
+    const returnIn = dailyData.returnRows
       .filter((r) => r.type === "sales_return")
       .reduce((s, r) => s + r.quantity, 0);
-    const supRet = dailyData.returnRows
+    const returnOut = dailyData.returnRows
       .filter((r) => r.type === "purchase_return")
       .reduce((s, r) => s + r.quantity, 0);
-    const netRet = custRet - supRet;
+    const netRet = returnIn - returnOut;
     exportToPDF({
       filename: `returns-${selectedDate}`,
       title: `Returns — ${formatDate(selectedDate)}`,
@@ -387,7 +368,7 @@ export function ReportsPage() {
       rows: [
         ...(dailyData.returnRows.length > 0
           ? dailyData.returnRows.map((r) => [
-              r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+              r.type === "sales_return" ? "Return In" : "Return Out",
               r.originalRef,
               `${r.productName} (${r.productCode})`,
               `${r.type === "sales_return" ? "+" : "-"}${r.quantity}`,
@@ -397,7 +378,7 @@ export function ReportsPage() {
         [
           "TOTAL",
           "",
-          `Cust +${custRet} / Sup -${supRet}`,
+          `${dailyData.returnRows.length} entry(s)`,
           `${netRet >= 0 ? "+" : ""}${netRet} pcs`,
           "",
         ],
@@ -405,8 +386,12 @@ export function ReportsPage() {
       company: state.company,
       summary: [
         { label: "Date", value: formatDate(selectedDate) },
-        { label: "Customer Returns", value: `+${custRet} pcs`, tone: "success" },
-        { label: "Supplier Returns", value: `-${supRet} pcs` },
+        { label: "Entries", value: String(dailyData.returnRows.length) },
+        {
+          label: "Net Returns",
+          value: `${netRet >= 0 ? "+" : ""}${netRet} pcs`,
+          tone: netRet >= 0 ? "success" : "default",
+        },
       ],
       orientation: "landscape",
     });
@@ -451,12 +436,12 @@ export function ReportsPage() {
     const daySales = state.sales.filter((s) => s.date === day.date);
     const dayReturns = state.returns.filter((r) => r.date === day.date);
     const dayDamages = state.damages.filter((d) => d.date === day.date);
+    const netRet = day.customerReturnsUnits - day.supplierReturnsUnits;
 
     const rows: (string | number)[][] = [
       ...dayPurchases.map((p) => [
         "Stock In",
         p.billNo,
-        partyMap.get(p.supplierId)?.shopName ?? "Supplier",
         `${prodMap.get(p.productId)?.name ?? p.productId} (${prodMap.get(p.productId)?.code ?? ""})`,
         `+${p.quantity} pcs`,
         p.note ?? "—",
@@ -464,15 +449,13 @@ export function ReportsPage() {
       ...daySales.map((s) => [
         "Stock Out",
         s.invoiceNo,
-        partyMap.get(s.customerId)?.shopName ?? "Walk-in",
         `${prodMap.get(s.productId)?.name ?? s.productId} (${prodMap.get(s.productId)?.code ?? ""})`,
         `-${s.quantity} pcs`,
         s.courier?.trim() ? `${s.courier}${s.trackingNo ? ` (${s.trackingNo})` : ""}` : "Direct Pickup",
       ]),
       ...dayReturns.map((r) => [
-        r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+        r.type === "sales_return" ? "Return In" : "Return Out",
         r.originalRef,
-        "—",
         `${prodMap.get(r.productId)?.name ?? r.productId} (${prodMap.get(r.productId)?.code ?? ""})`,
         `${r.type === "sales_return" ? "+" : "-"}${r.quantity} pcs`,
         r.reason,
@@ -480,16 +463,14 @@ export function ReportsPage() {
       ...dayDamages.map((d) => [
         "Damaged / Lost",
         "—",
-        "—",
         `${prodMap.get(d.productId)?.name ?? d.productId} (${prodMap.get(d.productId)?.code ?? ""})`,
         `-${d.quantity} pcs`,
         d.reason,
       ]),
       [
         "DAILY TOTAL",
-        "",
         `In +${day.stockInUnits} / Out -${day.stockOutUnits}`,
-        `Ret +${day.customerReturnsUnits} -${day.supplierReturnsUnits} / Dmg -${day.damagedUnits}`,
+        `Ret ${netRet >= 0 ? "+" : ""}${netRet} / Dmg -${day.damagedUnits}`,
         `${day.netMovement >= 0 ? "+" : ""}${day.netMovement} pcs`,
         `Closing: ${day.closingStockOnDate.toLocaleString("en-IN")} pcs`,
       ],
@@ -499,13 +480,13 @@ export function ReportsPage() {
       filename: `daily-totals-${day.date}`,
       title: `Daily Stock Totals — ${formatDate(day.date)}`,
       subtitle: "Complete per-section stock movement & closing balance in pcs",
-      headers: ["Section", "Ref", "Party", "Product (CN Number)", "Qty", "Courier / Note"],
+      headers: ["Section", "Ref", "Product (CN Number)", "Qty", "Courier / Note"],
       rows,
       company: state.company,
       summary: [
         { label: "Stock In", value: `+${day.stockInUnits} pcs`, tone: "success" },
         { label: "Stock Out", value: `-${day.stockOutUnits} pcs` },
-        { label: "Returns", value: `+${day.customerReturnsUnits} pcs` },
+        { label: "Returns", value: `${netRet >= 0 ? "+" : ""}${netRet} pcs` },
         {
           label: "Damaged",
           value: `-${day.damagedUnits} pcs`,
@@ -524,7 +505,6 @@ export function ReportsPage() {
         ...dailyData.stockInRows.map((p) => [
           "Stock In",
           p.billNo,
-          p.supplierName,
           `${p.productName} (${p.productCode})`,
           `+${p.quantity} pcs`,
           p.note ?? "—",
@@ -532,22 +512,19 @@ export function ReportsPage() {
         ...dailyData.stockOutRows.map((s) => [
           "Stock Out",
           s.invoiceNo,
-          s.customerName,
           `${s.productName} (${s.productCode})`,
           `-${s.quantity} pcs`,
           s.note ?? s.salesperson,
         ]),
         ...dailyData.returnRows.map((r) => [
-          r.type === "sales_return" ? "Customer Return" : "Supplier Return",
+          r.type === "sales_return" ? "Return In" : "Return Out",
           r.originalRef,
-          "—",
           `${r.productName} (${r.productCode})`,
           `${r.type === "sales_return" ? "+" : "-"}${r.quantity} pcs`,
           r.reason,
         ]),
         ...dailyData.damageRows.map((d) => [
           "Damaged",
-          "—",
           "—",
           `${d.productName} (${d.productCode})`,
           `-${d.quantity} pcs`,
@@ -559,8 +536,8 @@ export function ReportsPage() {
         filename: `daily-stock-movement-${selectedDate}`,
         title: `Daily Stock Movement — ${formatDate(selectedDate)}`,
         subtitle: "All stock in, stock out, returns, and damage quantities in pcs",
-        headers: ["Type", "Ref / Bill", "Party", "Product (CN Number)", "Quantity", "Note / Reason"],
-        rows: rows.length > 0 ? rows : [["No activity", "—", "—", "—", "0 pcs", "—"]],
+        headers: ["Type", "Ref / Bill", "Product (CN Number)", "Quantity", "Note / Reason"],
+        rows: rows.length > 0 ? rows : [["No activity", "—", "—", "0 pcs", "—"]],
         company: state.company,
         summary: [
           { label: "Stock In", value: `+${dailyData.summary.stockIn} pcs`, tone: "success" },
@@ -593,8 +570,7 @@ export function ReportsPage() {
           "Opening",
           "Stock In",
           "Stock Out",
-          "Cust Ret",
-          "Sup Ret",
+          "Returns",
           "Damaged",
           "Current",
           "Limit",
@@ -608,7 +584,6 @@ export function ReportsPage() {
           r.purchased,
           r.sold,
           r.salesReturned,
-          r.purchaseReturned,
           r.damaged,
           r.currentStock,
           r.product.lowStockLimit,
@@ -641,7 +616,7 @@ export function ReportsPage() {
           "Product",
           "Category",
           "Units Out",
-          "Cust. Returns",
+          "Returns",
           "Net Units Out",
         ],
         rows: topMovingData.ranked.map((item, idx) => [
@@ -706,19 +681,17 @@ export function ReportsPage() {
     exportToPDF({
       filename: `returns-damage-report-${todayISO()}`,
       title: "Returns & Damage Loss Report",
-      subtitle: "Summary of customer returns, supplier returns, and damaged pieces by CN Number",
-      headers: ["CN Number", "Product", "Customer Returns (pcs)", "Supplier Returns (pcs)", "Damaged (pcs)"],
+      subtitle: "Summary of returns and damaged pieces by CN Number",
+      headers: ["CN Number", "Product", "Returns (pcs)", "Damaged (pcs)"],
       rows: returnsDamageData.bySku.map((r) => [
         r.code,
         r.name,
-        r.customerReturns,
-        r.supplierReturns,
+        r.returns,
         r.damaged,
       ]),
       company: state.company,
       summary: [
-        { label: "Customer Returns", value: `${returnsDamageData.customerReturnPcs} pcs` },
-        { label: "Supplier Returns", value: `${returnsDamageData.supplierReturnPcs} pcs` },
+        { label: "Returns", value: `${returnsDamageData.returnPcs} pcs` },
         {
           label: "Damaged / Lost",
           value: `${returnsDamageData.damagedPcs} pcs`,
@@ -887,7 +860,6 @@ export function ReportsPage() {
                     <thead className="border-b text-[11px] uppercase text-muted-foreground">
                       <tr>
                         <th className="py-2 pr-3">Ref</th>
-                        <th className="py-2 px-3">Supplier</th>
                         <th className="py-2 px-3">Product</th>
                         <th className="py-2 pl-3 text-right">Qty</th>
                       </tr>
@@ -896,7 +868,6 @@ export function ReportsPage() {
                       {dailyData.stockInRows.map((p) => (
                         <tr key={p.id}>
                           <td className="py-2.5 pr-3 font-medium">{p.billNo}</td>
-                          <td className="py-2.5 px-3">{p.supplierName}</td>
                           <td className="py-2.5 px-3">
                             {p.productName}{" "}
                             <span className="text-muted-foreground">({p.productCode})</span>
@@ -909,7 +880,7 @@ export function ReportsPage() {
                     </tbody>
                     <tfoot className="border-t bg-muted/40 font-semibold">
                       <tr>
-                        <td colSpan={3} className="py-2.5 pr-3">
+                        <td colSpan={2} className="py-2.5 pr-3">
                           Total Stock In
                         </td>
                         <td className="py-2.5 pl-3 text-right tabular-nums text-success">
@@ -947,7 +918,6 @@ export function ReportsPage() {
                     <thead className="border-b text-[11px] uppercase text-muted-foreground">
                       <tr>
                         <th className="py-2 pr-3">Ref</th>
-                        <th className="py-2 px-2.5">Customer</th>
                         <th className="py-2 px-2.5">Product</th>
                         <th className="py-2 px-2.5">Courier</th>
                         <th className="py-2 pl-2.5 text-right">Qty</th>
@@ -957,7 +927,6 @@ export function ReportsPage() {
                       {dailyData.stockOutRows.map((s) => (
                         <tr key={s.id}>
                           <td className="py-2.5 pr-3 font-medium">{s.invoiceNo}</td>
-                          <td className="py-2.5 px-2.5">{s.customerName}</td>
                           <td className="py-2.5 px-2.5">
                             {s.productName}{" "}
                             <span className="text-muted-foreground">({s.productCode})</span>
@@ -973,7 +942,7 @@ export function ReportsPage() {
                     </tbody>
                     <tfoot className="border-t bg-muted/40 font-semibold">
                       <tr>
-                        <td colSpan={4} className="py-2.5 pr-3">
+                        <td colSpan={3} className="py-2.5 pr-3">
                           Total Stock Out
                         </td>
                         <td className="py-2.5 pl-2.5 text-right tabular-nums text-peach">
@@ -1020,7 +989,7 @@ export function ReportsPage() {
                       {dailyData.returnRows.map((r) => (
                         <tr key={r.id}>
                           <td className="py-2.5 pr-3 font-medium">
-                            {r.type === "sales_return" ? "Customer" : "Supplier"}
+                            {r.type === "sales_return" ? "Return In" : "Return Out"}
                           </td>
                           <td className="py-2.5 px-3 text-muted-foreground">{r.originalRef}</td>
                           <td className="py-2.5 px-3">
@@ -1348,8 +1317,7 @@ export function ReportsPage() {
                     <th className="py-2.5 px-2 text-right">Opening</th>
                     <th className="py-2.5 px-2 text-right">In</th>
                     <th className="py-2.5 px-2 text-right">Out</th>
-                    <th className="py-2.5 px-2 text-right">Cust Ret</th>
-                    <th className="py-2.5 px-2 text-right">Sup Ret</th>
+                    <th className="py-2.5 px-2 text-right">Returns</th>
                     <th className="py-2.5 px-2 text-right">Damaged</th>
                     <th className="py-2.5 px-2 text-right">Current</th>
                     <th className="py-2.5 px-2 text-right">Limit</th>
@@ -1369,9 +1337,6 @@ export function ReportsPage() {
                       <td className="py-2.5 px-2 text-right text-peach">−{r.sold}</td>
                       <td className="py-2.5 px-2 text-right">
                         {r.salesReturned > 0 ? `+${r.salesReturned}` : "—"}
-                      </td>
-                      <td className="py-2.5 px-2 text-right">
-                        {r.purchaseReturned > 0 ? `−${r.purchaseReturned}` : "—"}
                       </td>
                       <td className="py-2.5 px-2 text-right text-destructive">
                         {r.damaged > 0 ? `−${r.damaged}` : "—"}
@@ -1407,7 +1372,7 @@ export function ReportsPage() {
             <div>
               <h2 className="text-base font-semibold sm:text-lg">Top Moving Products</h2>
               <p className="text-xs text-muted-foreground sm:text-sm">
-                Ranked by net units dispatched (Stock Out minus Customer Returns)
+                Ranked by net units dispatched (Stock Out minus Returns)
               </p>
             </div>
             <div className="flex rounded-full bg-muted p-1 print:hidden">
@@ -1503,17 +1468,11 @@ export function ReportsPage() {
 
         {/* TAB 4: RETURNS & DAMAGE LOSS REPORT */}
         <TabsContent value="returns-damage" className="space-y-4 sm:space-y-5">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
             <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Customer Returns</p>
+              <p className="text-[11px] text-muted-foreground sm:text-xs">Returns</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums text-success sm:mt-2 sm:text-2xl">
-                +{returnsDamageData.customerReturnPcs} pcs
-              </p>
-            </div>
-            <div className="card-surface p-3.5 sm:p-5">
-              <p className="text-[11px] text-muted-foreground sm:text-xs">Supplier Returns</p>
-              <p className="mt-1.5 text-lg font-semibold tabular-nums text-peach sm:mt-2 sm:text-2xl">
-                −{returnsDamageData.supplierReturnPcs} pcs
+                +{returnsDamageData.returnPcs} pcs
               </p>
             </div>
             <div className="card-surface p-3.5 sm:p-5">
@@ -1522,7 +1481,7 @@ export function ReportsPage() {
                 −{returnsDamageData.damagedPcs} pcs
               </p>
             </div>
-            <div className="card-surface p-3.5 sm:p-5">
+            <div className="card-surface col-span-2 p-3.5 sm:col-span-1 sm:p-5">
               <p className="text-[11px] text-muted-foreground sm:text-xs">Affected Products</p>
               <p className="mt-1.5 text-lg font-semibold tabular-nums sm:mt-2 sm:text-2xl">
                 {returnsDamageData.affectedSkus}
@@ -1543,15 +1502,9 @@ export function ReportsPage() {
                     <Tooltip formatter={(value: number) => `${value} pcs`} />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Bar
-                      dataKey="customerReturns"
-                      name="Cust. Returns"
+                      dataKey="returns"
+                      name="Returns"
                       fill="oklch(0.55 0.13 150)"
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Bar
-                      dataKey="supplierReturns"
-                      name="Sup. Returns"
-                      fill="oklch(0.6 0.12 45)"
                       radius={[4, 4, 0, 0]}
                     />
                     <Bar
@@ -1573,8 +1526,7 @@ export function ReportsPage() {
                   <thead className="border-b text-[11px] uppercase text-muted-foreground">
                     <tr>
                       <th className="py-2 pr-3">Product</th>
-                      <th className="py-2 px-2 text-right">Cust Ret</th>
-                      <th className="py-2 px-2 text-right">Sup Ret</th>
+                      <th className="py-2 px-2 text-right">Returns</th>
                       <th className="py-2 pl-2 text-right">Damaged</th>
                     </tr>
                   </thead>
@@ -1586,10 +1538,7 @@ export function ReportsPage() {
                           <p className="font-mono text-[11px] text-muted-foreground">{r.code}</p>
                         </td>
                         <td className="py-2.5 px-2 text-right text-success">
-                          {r.customerReturns > 0 ? `+${r.customerReturns}` : "—"}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-peach">
-                          {r.supplierReturns > 0 ? `−${r.supplierReturns}` : "—"}
+                          {r.returns > 0 ? `+${r.returns}` : "—"}
                         </td>
                         <td className="py-2.5 pl-2 text-right font-semibold text-destructive">
                           {r.damaged > 0 ? `−${r.damaged}` : "—"}

@@ -4,18 +4,15 @@
   ArrowUpFromLine,
   Bell,
   Boxes,
-  Check,
   FileBarChart,
   Flame,
   LayoutGrid,
   Package,
   Plus,
   Settings,
-  Shield,
   Undo2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { toast } from "sonner";
 import {
   Command,
   CommandEmpty,
@@ -26,7 +23,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { canAccessPage, canMutate, getRoleMeta } from "@/lib/rbac";
+import { canAccessPage, canMutate } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
 import type { PageId } from "@/types/erp";
 

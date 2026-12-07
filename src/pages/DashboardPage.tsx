@@ -463,7 +463,7 @@ export function DashboardPage({
     [productStockMovement],
   );
 
-  // Per-product-type Damaged, Customer Returns & Exchange quantities for Row 2b
+  // Per-product-type Damaged, Product Returns & Exchange quantities for Row 2b
   const {
     productDamageRows,
     totalProductDamages,
@@ -581,30 +581,62 @@ export function DashboardPage({
   const handleExportReport = () => {
     const reportLabel = selectedDate ? formatDate(selectedDate) : period;
     const reportSlug = selectedDate || `${period.toLowerCase()}-${refDate}`;
-    const rows: (string | number)[][] = [
-      ["Period", selectedDate ? `Selected Date (${formatDate(selectedDate)})` : period],
-      ["Date Range", `${periodInfo.current.from ?? ""} to ${periodInfo.current.to ?? ""}`],
-      ["Total Products", stockTotals.totalSkus],
-      ["Current Stock in Hand", `${stockTotals.currentStock.toLocaleString("en-IN")} pcs`],
-      ["Period Stock In", `${periodSummary.stockIn.toLocaleString("en-IN")} pcs`],
-      ["Period Stock Out", `${periodSummary.stockOut.toLocaleString("en-IN")} pcs`],
-      ["Period Customer Returns (incl. Exchanges)", `${periodSummary.customerReturns.toLocaleString("en-IN")} pcs`],
-      ["Period Supplier Returns", `${periodSummary.supplierReturns.toLocaleString("en-IN")} pcs`],
-      ["Period Damaged / Lost", `${periodSummary.damaged.toLocaleString("en-IN")} pcs`],
-      ["Period Net Movement", `${periodSummary.netMovement >= 0 ? "+" : ""}${periodSummary.netMovement.toLocaleString("en-IN")} pcs`],
-      ["Low-Stock Products", stockTotals.lowStockCount],
-      ["Out-of-Stock Products", stockTotals.outOfStockCount],
-    ];
+
+    const productRows: (string | number)[][] = productStockMovement.map((item) => [
+      item.name,
+      `${item.opening.toLocaleString("en-IN")} pcs`,
+      `+${item.stockIn.toLocaleString("en-IN")} pcs`,
+      `−${item.stockOut.toLocaleString("en-IN")} pcs`,
+      `+${item.returned.toLocaleString("en-IN")} pcs`,
+      `−${item.damaged.toLocaleString("en-IN")} pcs`,
+      `${item.currentStock.toLocaleString("en-IN")} pcs`,
+      item.isOut ? "Out of Stock" : item.isLow ? "Low Stock" : "Healthy",
+    ]);
+
+    if (productStockMovement.length > 0) {
+      const totals = productStockMovement.reduce(
+        (acc, item) => ({
+          opening: acc.opening + item.opening,
+          stockIn: acc.stockIn + item.stockIn,
+          stockOut: acc.stockOut + item.stockOut,
+          returned: acc.returned + item.returned,
+          damaged: acc.damaged + item.damaged,
+          currentStock: acc.currentStock + item.currentStock,
+        }),
+        { opening: 0, stockIn: 0, stockOut: 0, returned: 0, damaged: 0, currentStock: 0 },
+      );
+
+      productRows.push([
+        "TOTAL",
+        `${totals.opening.toLocaleString("en-IN")} pcs`,
+        `+${totals.stockIn.toLocaleString("en-IN")} pcs`,
+        `−${totals.stockOut.toLocaleString("en-IN")} pcs`,
+        `+${totals.returned.toLocaleString("en-IN")} pcs`,
+        `−${totals.damaged.toLocaleString("en-IN")} pcs`,
+        `${totals.currentStock.toLocaleString("en-IN")} pcs`,
+        `${productStockMovement.length} products`,
+      ]);
+    }
 
     exportToPDF({
       filename: `stock-overview-${reportSlug}`,
-      title: `Stock Overview — ${reportLabel} Summary`,
+      title: `Stock Overview — ${reportLabel} Report`,
       subtitle: periodInfo.subtitle,
-      headers: ["Inventory Metric", "Quantity"],
-      rows,
+      tableTitle: "Product Movements",
+      headers: [
+        "Product Name",
+        "Opening",
+        "Stock In",
+        "Stock Out",
+        "Returned",
+        "Damaged",
+        "Current Stock",
+        "Status",
+      ],
+      rows: productRows,
       company: state.company,
-      summary: kpiCards.map((k) => ({ label: k.label, value: k.value })),
       orientation: "portrait",
+      hideHeaderMeta: true,
     });
     toast.success(`Opened ${reportLabel} Stock Overview PDF`);
   };

@@ -213,8 +213,7 @@ export function StockPage() {
       'Opening',
       'Stock In (+)',
       'Stock Out (-)',
-      'Customer Ret (+)',
-      'Supplier Ret (-)',
+      'Returned (+)',
       'Damaged (-)',
       'Current Stock',
       'Low Limit',
@@ -228,7 +227,6 @@ export function StockPage() {
       r.purchased,
       r.sold,
       r.salesReturned,
-      r.purchaseReturned,
       r.damaged,
       r.currentStock,
       r.product.lowStockLimit,
@@ -244,7 +242,6 @@ export function StockPage() {
         filteredTotals.purchased,
         filteredTotals.sold,
         filteredTotals.salesReturned,
-        filteredTotals.purchaseReturned,
         filteredTotals.damaged,
         filteredTotals.currentStock,
         '',
@@ -258,8 +255,8 @@ export function StockPage() {
         ? `Stock Movement Ledger — ${formatDate(dateFilter)}`
         : 'Stock Movement Ledger',
       subtitle: dateFilter
-        ? `Single-day stock reconciliation for ${formatDate(dateFilter)} (Opening + Stock In − Stock Out + Customer Returns − Supplier Returns − Damaged)`
-        : 'Current Stock = Opening + Stock In − Stock Out + Customer Returns − Supplier Returns − Damaged',
+        ? `Single-day stock reconciliation for ${formatDate(dateFilter)} (Opening + Stock In − Stock Out + Returned − Damaged)`
+        : 'Current Stock = Opening + Stock In − Stock Out + Returned − Damaged',
       headers,
       rows,
       company: state.company,
@@ -435,11 +432,7 @@ export function StockPage() {
           </span>
           <span className="font-bold text-success">+</span>
           <span className="rounded-full bg-lime-soft px-2 py-0.5 text-success sm:px-2.5 sm:py-1">
-            Customer Returns
-          </span>
-          <span className="font-bold text-peach">−</span>
-          <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach sm:px-2.5 sm:py-1">
-            Supplier Returns
+            Returned
           </span>
           <span className="font-bold text-peach">−</span>
           <span className="rounded-full bg-peach-soft px-2 py-0.5 text-peach sm:px-2.5 sm:py-1">
@@ -515,10 +508,7 @@ export function StockPage() {
                   </th>
                   <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Stock Out (−)</th>
                   <th className="px-2.5 py-3 text-right text-success sm:px-3 sm:py-3.5">
-                    Cust Ret (+)
-                  </th>
-                  <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">
-                    Supp Ret (−)
+                    Returned (+)
                   </th>
                   <th className="px-2.5 py-3 text-right text-peach sm:px-3 sm:py-3.5">
                     Damaged (−)
@@ -532,7 +522,7 @@ export function StockPage() {
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={9}
                       className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                     >
                       <Boxes className="mx-auto mb-2 h-8 w-8 opacity-40" />
@@ -587,9 +577,6 @@ export function StockPage() {
                         </td>
                         <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-success sm:px-3 sm:py-3.5">
                           {row.salesReturned > 0 ? `+${row.salesReturned}` : '0'}
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
-                          {row.purchaseReturned > 0 ? `−${row.purchaseReturned}` : '0'}
                         </td>
                         <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-peach sm:px-3 sm:py-3.5">
                           {row.damaged > 0 ? `−${row.damaged}` : '0'}
@@ -658,9 +645,6 @@ export function StockPage() {
                     </td>
                     <td className="px-2.5 py-3 text-right tabular-nums text-success sm:px-3 sm:py-3.5">
                       +{filteredTotals.salesReturned}
-                    </td>
-                    <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
-                      −{filteredTotals.purchaseReturned}
                     </td>
                     <td className="px-2.5 py-3 text-right tabular-nums text-peach sm:px-3 sm:py-3.5">
                       −{filteredTotals.damaged}

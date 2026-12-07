@@ -233,9 +233,6 @@ export function DamagesPage() {
   const selectGarmentOption = (option: GarmentOption) => {
     setProductName(option.name);
     setProductCategory(option.category);
-    if (matchedCnProduct && matchedCnProduct.name.toLowerCase() !== option.name.toLowerCase()) {
-      setCnNumber('');
-    }
     setNameDropdownOpen(false);
   };
 
@@ -307,20 +304,39 @@ export function DamagesPage() {
       toast.error('Damaged / lost quantity must be greater than 0.');
       return;
     }
+    const stampedCn = cnNumber.trim().toUpperCase();
     const targetProd = matchedCnProduct ?? selectedProductStock.bestProduct;
-    const resolvedCn = cnNumber.trim().toUpperCase() || targetProd?.code || '';
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        id: `${resolvedCn || trimmedName}-${Date.now()}-${prev.length}`,
-        cnNumber: resolvedCn,
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-        matchedProductId: targetProd?.id,
-      },
-    ]);
-    setCnNumber('');
+    const itemKey = `${stampedCn}::${trimmedName.toLowerCase()}`;
+    setSelectedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === stampedCn &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: productCategory,
+                matchedProductId: targetProd?.id ?? item.matchedProductId,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          cnNumber: stampedCn,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+          matchedProductId: targetProd?.id,
+        },
+      ];
+    });
     setProductName('');
     setInlineQty('1');
     setNameDropdownOpen(false);
@@ -351,13 +367,26 @@ export function DamagesPage() {
         return;
       }
       const targetProd = matchedCnProduct ?? selectedProductStock.bestProduct;
-      batch.push({
-        cnNumber: trimmedCn || targetProd?.code || '',
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-        matchedProductId: targetProd?.id,
-      });
+      const existingIdx = batch.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === trimmedCn &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? batch[existingIdx] : undefined;
+      if (existingItem) {
+        batch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + parsedQty,
+        };
+      } else {
+        batch.push({
+          cnNumber: trimmedCn,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+          matchedProductId: targetProd?.id,
+        });
+      }
     }
 
     if (batch.length === 0) {
@@ -370,17 +399,44 @@ export function DamagesPage() {
     const createdByKey = new Map<string, Product>();
     let seq = state.products.length + 1;
 
+    const findBestProductByName = (
+      name: string,
+      category: ProductCategory,
+    ): Product | undefined => {
+      const nameKey = name.toLowerCase();
+      let bestProduct: Product | undefined;
+      let bestStock = -1;
+      let bestCategoryProduct: Product | undefined;
+      let bestCategoryStock = -1;
+
+      for (const p of state.products) {
+        if (p.name.toLowerCase() === nameKey) {
+          const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+          if (p.category === category && qty > bestCategoryStock) {
+            bestCategoryStock = qty;
+            bestCategoryProduct = p;
+          }
+          if (qty > bestStock) {
+            bestStock = qty;
+            bestProduct = p;
+          }
+        }
+      }
+      return bestCategoryProduct ?? bestProduct;
+    };
+
     let totalUnitsRecorded = 0;
     let lastRecordedProd: Product | undefined;
 
     for (const item of batch) {
-      let targetProduct = item.matchedProductId
-        ? productsById[item.matchedProductId]
-        : undefined;
-      if (!targetProduct && item.cnNumber) {
+      let targetProduct: Product | undefined;
+      if (item.cnNumber) {
         targetProduct = state.products.find(
           (p) => p.code.toUpperCase() === item.cnNumber.toUpperCase(),
         );
+      }
+      if (!targetProduct) {
+        targetProduct = findBestProductByName(item.name, item.category);
       }
       if (!targetProduct) {
         const key = `${item.cnNumber.toUpperCase()}::${item.name.toLowerCase()}::${item.category}`;
@@ -820,14 +876,7 @@ export function DamagesPage() {
                       if (e.key === 'Escape') setNameDropdownOpen(false);
                     }}
                     onChange={(e) => {
-                      const nextName = e.target.value;
-                      setProductName(nextName);
-                      if (
-                        matchedCnProduct &&
-                        matchedCnProduct.name.toLowerCase() !== nextName.trim().toLowerCase()
-                      ) {
-                        setCnNumber('');
-                      }
+                      setProductName(e.target.value);
                       setNameDropdownOpen(true);
                     }}
                     placeholder="Select or type product name..."
@@ -943,11 +992,11 @@ export function DamagesPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {selectedItems.map((item) => (
                         <div
-                          key={item.id}
+                          key={`${item.cnNumber}::${item.name.toLowerCase()}`}
                           className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                         >
                           {item.cnNumber && (
-                            <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                            <span className="font-mono text-[11px] font-semibold text-foreground">
                               {item.cnNumber}
                             </span>
                           )}
@@ -957,7 +1006,7 @@ export function DamagesPage() {
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.name}`}
+                            aria-label={`Remove ${item.cnNumber ? `${item.cnNumber} ` : ''}${item.name}`}
                             onClick={() =>
                               setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
                             }

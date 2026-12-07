@@ -8,7 +8,6 @@ import {
   Save,
   Shield,
   Trash2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -316,8 +315,8 @@ export function SettingsPage() {
         <div className="min-w-0">
           <h3 className="text-base font-semibold">Reset Demo Data</h3>
           <p className="text-xs text-muted-foreground sm:text-sm">
-            Restore all products, stock in/out, returns, damages, and directory records to the
-            default Salma Rahman Trading House seed dataset.
+            Restore all products, stock in/out, returns, and damages to the default Salma Rahman
+            Trading House seed dataset.
           </p>
         </div>
         <AlertDialog>
@@ -335,8 +334,7 @@ export function SettingsPage() {
               <AlertDialogTitle>Reset all stock data to demo defaults?</AlertDialogTitle>
               <AlertDialogDescription>
                 This will overwrite all local changes you made to products, stock movements,
-                returns, damages, customers, suppliers, and company settings. This action cannot be
-                undone.
+                returns, damages, and company settings. This action cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

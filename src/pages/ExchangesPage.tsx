@@ -224,6 +224,7 @@ export function ExchangesPage() {
   const [selectedReturnedItems, setSelectedReturnedItems] = useState<
     Array<{
       id: string;
+      orderNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
@@ -238,6 +239,7 @@ export function ExchangesPage() {
   const [selectedReplacementItems, setSelectedReplacementItems] = useState<
     Array<{
       id: string;
+      orderNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
@@ -413,6 +415,12 @@ export function ExchangesPage() {
   };
 
   const handleQueueReturnedProduct = () => {
+    const stampedOrder = orderRef.trim().toUpperCase();
+    if (!stampedOrder) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('exc-order-ref')?.focus();
+      return;
+    }
     const trimmedName = productName.trim();
     if (!trimmedName) {
       toast.error('Please select or type a returned product name before ticking.');
@@ -423,20 +431,46 @@ export function ExchangesPage() {
       toast.error('Returned Qty must be greater than 0.');
       return;
     }
-    setSelectedReturnedItems((prev) => [
-      ...prev,
-      {
-        id: `ret-${trimmedName}-${Date.now()}-${prev.length}`,
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-      },
-    ]);
+    const itemKey = `${stampedOrder}::${trimmedName.toLowerCase()}`;
+    setSelectedReturnedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.orderNumber === stampedOrder &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: productCategory,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          orderNumber: stampedOrder,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+        },
+      ];
+    });
     setProductName('');
     setInlineRetQty('1');
   };
 
   const handleQueueReplacementProduct = () => {
+    const stampedOrder = orderRef.trim().toUpperCase();
+    if (!stampedOrder) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('exc-order-ref')?.focus();
+      return;
+    }
     const trimmedName = replaceProductName.trim();
     if (!trimmedName) {
       toast.error('Please select or type a replacement product name before ticking.');
@@ -447,15 +481,35 @@ export function ExchangesPage() {
       toast.error('Replacement Qty must be greater than 0.');
       return;
     }
-    setSelectedReplacementItems((prev) => [
-      ...prev,
-      {
-        id: `rep-${trimmedName}-${Date.now()}-${prev.length}`,
-        name: trimmedName,
-        category: replaceCategory,
-        quantity: parsedQty,
-      },
-    ]);
+    const itemKey = `${stampedOrder}::${trimmedName.toLowerCase()}`;
+    setSelectedReplacementItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.orderNumber === stampedOrder &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: replaceCategory,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          orderNumber: stampedOrder,
+          name: trimmedName,
+          category: replaceCategory,
+          quantity: parsedQty,
+        },
+      ];
+    });
     setReplaceProductName('');
     setInlineRepQty('1');
   };
@@ -518,25 +572,59 @@ export function ExchangesPage() {
     const repName = replaceProductName.trim();
     const trimmedReason = reason.trim();
 
-    if (!trimmedRef) {
-      toast.error('Please enter an Order Number.');
+    if (
+      selectedReturnedItems.length === 0 &&
+      selectedReplacementItems.length === 0 &&
+      !trimmedRef
+    ) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('exc-order-ref')?.focus();
       return;
     }
 
-    const returnedBatch: Array<{ name: string; category: ProductCategory; quantity: number }> = [
+    const returnedBatch: Array<{
+      orderNumber: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }> = [
       ...selectedReturnedItems.map((item) => ({
+        orderNumber: item.orderNumber,
         name: item.name,
         category: item.category,
         quantity: item.quantity,
       })),
     ];
     if (retName) {
+      if (!trimmedRef) {
+        toast.error('Please enter an Order Number before selecting a product.');
+        document.getElementById('exc-order-ref')?.focus();
+        return;
+      }
       const retQty = Math.floor(Number(inlineRetQty) || 0);
       if (retQty <= 0) {
         toast.error('Returned Qty must be greater than 0.');
         return;
       }
-      returnedBatch.push({ name: retName, category: productCategory, quantity: retQty });
+      const existingIdx = returnedBatch.findIndex(
+        (item) =>
+          item.orderNumber === trimmedRef &&
+          item.name.toLowerCase() === retName.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? returnedBatch[existingIdx] : undefined;
+      if (existingItem) {
+        returnedBatch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + retQty,
+        };
+      } else {
+        returnedBatch.push({
+          orderNumber: trimmedRef,
+          name: retName,
+          category: productCategory,
+          quantity: retQty,
+        });
+      }
     }
     if (returnedBatch.length === 0) {
       toast.error('Please select or enter at least one Returned Product Name.');
@@ -547,20 +635,49 @@ export function ExchangesPage() {
       return;
     }
 
-    const replacementBatch: Array<{ name: string; category: ProductCategory; quantity: number }> = [
+    const replacementBatch: Array<{
+      orderNumber: string;
+      name: string;
+      category: ProductCategory;
+      quantity: number;
+    }> = [
       ...selectedReplacementItems.map((item) => ({
+        orderNumber: item.orderNumber,
         name: item.name,
         category: item.category,
         quantity: item.quantity,
       })),
     ];
     if (repName) {
+      if (!trimmedRef) {
+        toast.error('Please enter an Order Number before selecting a product.');
+        document.getElementById('exc-order-ref')?.focus();
+        return;
+      }
       const repQty = Math.floor(Number(inlineRepQty) || 0);
       if (repQty <= 0) {
         toast.error('Replacement Qty must be greater than 0.');
         return;
       }
-      replacementBatch.push({ name: repName, category: replaceCategory, quantity: repQty });
+      const existingIdx = replacementBatch.findIndex(
+        (item) =>
+          item.orderNumber === trimmedRef &&
+          item.name.toLowerCase() === repName.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? replacementBatch[existingIdx] : undefined;
+      if (existingItem) {
+        replacementBatch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + repQty,
+        };
+      } else {
+        replacementBatch.push({
+          orderNumber: trimmedRef,
+          name: repName,
+          category: replaceCategory,
+          quantity: repQty,
+        });
+      }
     }
     if (replacementBatch.length === 0) {
       toast.error('Please select or enter at least one Replacement Product Name.');
@@ -571,47 +688,48 @@ export function ExchangesPage() {
     const extraProducts: Product[] = [];
 
     const resolvedReturns = returnedBatch.map((item) => ({
+      orderNumber: item.orderNumber,
       prod: resolveOrCreateProduct(item.name, item.category, date, usedCodes, extraProducts),
       quantity: item.quantity,
     }));
     const resolvedReplacements = replacementBatch.map((item) => ({
+      orderNumber: item.orderNumber,
       prod: resolveOrCreateProduct(item.name, item.category, date, usedCodes, extraProducts),
       quantity: item.quantity,
     }));
 
-    const matchedSale = state.sales.find(
-      (s) => s.invoiceNo.toLowerCase() === trimmedRef.toLowerCase(),
-    );
-    const customerId =
-      matchedSale?.customerId ??
-      state.parties.find((p) => p.type === 'customer')?.id ??
-      'cust-1';
-
-    const replacementSummary = resolvedReplacements
-      .map((item) => `${item.prod.name} (${item.prod.code}) −${item.quantity} pcs`)
-      .join(', ');
+    const customerId = '';
 
     for (const item of resolvedReturns) {
+      const matchingReplacements = resolvedReplacements.filter(
+        (rep) => rep.orderNumber === item.orderNumber,
+      );
+      const summarySource =
+        matchingReplacements.length > 0 ? matchingReplacements : resolvedReplacements;
+      const itemReplacementSummary = summarySource
+        .map((rep) => `${rep.prod.name} (${rep.prod.code}) −${rep.quantity} pcs`)
+        .join(', ');
+
       addReturn({
         date,
         type: 'sales_return',
-        originalRef: trimmedRef,
+        originalRef: item.orderNumber,
         productId: item.prod.id,
         quantity: item.quantity,
-        reason: `[Exchange → ${replacementSummary}] ${trimmedReason}`,
+        reason: `[Exchange → ${itemReplacementSummary}] ${trimmedReason}`,
       });
     }
 
     for (const item of resolvedReplacements) {
       addSale({
         date,
-        invoiceNo: `EX-${trimmedRef}`,
+        invoiceNo: `EX-${item.orderNumber}`,
         customerId,
         productId: item.prod.id,
         quantity: item.quantity,
         salesperson: 'Exchange Desk',
         courier: replaceCourier,
-        note: `Exchange replacement for ${trimmedRef}`,
+        note: `Exchange replacement for ${item.orderNumber}`,
       });
     }
 
@@ -1029,7 +1147,10 @@ export function ExchangesPage() {
                     className={`rounded-xl font-mono uppercase ${
                       recentRefOptions.length > 0 ? 'pr-9' : ''
                     }`}
-                    required
+                    required={
+                      selectedReturnedItems.length === 0 &&
+                      selectedReplacementItems.length === 0
+                    }
                   />
                   {recentRefOptions.length > 0 && (
                     <button
@@ -1105,6 +1226,11 @@ export function ExchangesPage() {
                   value={productName}
                   onChange={setProductName}
                   onSelectOption={(option) => {
+                    if (!orderRef.trim()) {
+                      toast.error('Please enter an Order Number before selecting a product.');
+                      document.getElementById('exc-order-ref')?.focus();
+                      return;
+                    }
                     setProductName(option.name);
                     setProductCategory(option.category);
                   }}
@@ -1125,19 +1251,19 @@ export function ExchangesPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {selectedReturnedItems.map((item) => (
                         <div
-                          key={item.id}
+                          key={`${item.orderNumber}::${item.name.toLowerCase()}`}
                           className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                         >
-                          <span className="text-[10px] font-medium text-muted-foreground">
-                            {item.category}
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {item.orderNumber}
                           </span>
                           <span className="font-medium text-foreground">{item.name}</span>
                           <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
-                            {item.quantity} pcs
+                            +{item.quantity} pcs
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.name}`}
+                            aria-label={`Remove ${item.orderNumber} ${item.name}`}
                             onClick={() =>
                               setSelectedReturnedItems((prev) =>
                                 prev.filter((x) => x.id !== item.id),
@@ -1271,6 +1397,11 @@ export function ExchangesPage() {
                     value={replaceProductName}
                     onChange={setReplaceProductName}
                     onSelectOption={(option) => {
+                      if (!orderRef.trim()) {
+                        toast.error('Please enter an Order Number before selecting a product.');
+                        document.getElementById('exc-order-ref')?.focus();
+                        return;
+                      }
                       setReplaceProductName(option.name);
                       setReplaceCategory(option.category);
                     }}
@@ -1292,19 +1423,19 @@ export function ExchangesPage() {
                       <div className="flex flex-wrap gap-1.5">
                         {selectedReplacementItems.map((item) => (
                           <div
-                            key={item.id}
+                            key={`${item.orderNumber}::${item.name.toLowerCase()}`}
                             className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                           >
-                            <span className="text-[10px] font-medium text-muted-foreground">
-                              {item.category}
+                            <span className="font-mono text-[11px] font-semibold text-foreground">
+                              {item.orderNumber}
                             </span>
                             <span className="font-medium text-foreground">{item.name}</span>
                             <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
-                              {item.quantity} pcs
+                              −{item.quantity} pcs
                             </span>
                             <button
                               type="button"
-                              aria-label={`Remove ${item.name}`}
+                              aria-label={`Remove ${item.orderNumber} ${item.name}`}
                               onClick={() =>
                                 setSelectedReplacementItems((prev) =>
                                   prev.filter((x) => x.id !== item.id),

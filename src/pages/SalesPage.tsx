@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
@@ -13,7 +13,6 @@ import {
   Search,
   Trash2,
   Truck,
-  Users,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -78,11 +77,6 @@ export function NewSaleDialog({
 }) {
   const { state, stockByProductId, addProduct, addSale } = useErp();
 
-  const customers = useMemo(
-    () => state.parties.filter((p) => p.type === 'customer'),
-    [state.parties],
-  );
-
   const knownSalespersons = useMemo(() => {
     const set = new Set<string>(['Salma Rahman']);
     for (const s of state.sales) {
@@ -99,20 +93,21 @@ export function NewSaleDialog({
   const [selectedItems, setSelectedItems] = useState<
     Array<{
       id: string;
+      orderNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
       matchedProductId?: string | undefined;
-      code?: string | undefined;
     }>
   >([]);
   const [courierSelect, setCourierSelect] = useState<string>(COURIER_PRESETS[0]);
-  const [trackingNo, setTrackingNo] = useState('');
   const [note, setNote] = useState('');
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setDate(todayISO());
       setOrderNumber('');
       setProductName('');
@@ -120,10 +115,10 @@ export function NewSaleDialog({
       setInlineQty('1');
       setSelectedItems([]);
       setCourierSelect(COURIER_PRESETS[0]);
-      setTrackingNo('');
       setNote('');
       setNameDropdownOpen(false);
     }
+    wasOpenRef.current = open;
   }, [open]);
 
   const filteredGarmentOptions = useMemo(() => {
@@ -234,12 +229,24 @@ export function NewSaleDialog({
   ]);
 
   const selectGarmentOption = (option: GarmentOption) => {
+    if (!orderNumber.trim()) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      setNameDropdownOpen(false);
+      document.getElementById('out-order-no')?.focus();
+      return;
+    }
     setProductName(option.name);
     setProductCategory(option.category);
     setNameDropdownOpen(false);
   };
 
   const handleQueueCurrentProduct = () => {
+    const stampedOrder = orderNumber.trim().toUpperCase();
+    if (!stampedOrder) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('out-order-no')?.focus();
+      return;
+    }
     const trimmedName = productName.trim();
     if (!trimmedName) {
       toast.error('Please select or type a Product Name before ticking.');
@@ -251,17 +258,37 @@ export function NewSaleDialog({
       return;
     }
     const best = selectedProductStock.bestProduct;
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        id: `${best?.code || trimmedName}-${Date.now()}-${prev.length}`,
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-        matchedProductId: best?.id,
-        code: best?.code,
-      },
-    ]);
+    const itemKey = `${stampedOrder}::${trimmedName.toLowerCase()}`;
+    setSelectedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.orderNumber === stampedOrder &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: productCategory,
+                matchedProductId: best?.id ?? item.matchedProductId,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          orderNumber: stampedOrder,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+          matchedProductId: best?.id,
+        },
+      ];
+    });
     setProductName('');
     setInlineQty('1');
     setNameDropdownOpen(false);
@@ -270,36 +297,53 @@ export function NewSaleDialog({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedOrder = orderNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
 
-    if (!trimmedOrder) {
-      toast.error('Please enter Order Number.');
-      return;
-    }
-    if (!trackingNo.trim()) {
-      toast.error('Please enter Order ID.');
+    if (selectedItems.length === 0 && !trimmedOrder) {
+      toast.error('Please enter an Order Number before selecting a product.');
+      document.getElementById('out-order-no')?.focus();
       return;
     }
 
     const batch: Array<{
+      orderNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
       matchedProductId?: string | undefined;
     }> = [...selectedItems];
 
-    const trimmedName = productName.trim();
     if (trimmedName) {
+      if (!trimmedOrder) {
+        toast.error('Please enter an Order Number before selecting a product.');
+        document.getElementById('out-order-no')?.focus();
+        return;
+      }
       const parsedQty = Math.floor(Number(inlineQty) || 0);
       if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
         toast.error('Quantity must be greater than 0.');
         return;
       }
-      batch.push({
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-        matchedProductId: selectedProductStock.bestProduct?.id,
-      });
+      const existingIdx = batch.findIndex(
+        (item) =>
+          item.orderNumber === trimmedOrder &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? batch[existingIdx] : undefined;
+      if (existingItem) {
+        batch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + parsedQty,
+        };
+      } else {
+        batch.push({
+          orderNumber: trimmedOrder,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+          matchedProductId: selectedProductStock.bestProduct?.id,
+        });
+      }
     }
 
     if (batch.length === 0) {
@@ -309,12 +353,12 @@ export function NewSaleDialog({
 
     const resolvedDate = date || todayISO();
     const resolvedCourier = courierSelect || COURIER_PRESETS[0];
-    const resolvedInvoice = trimmedOrder || generateNextInvoiceNo(state.sales);
     const existingCodes = new Set(state.products.map((p) => p.code.toUpperCase()));
     const createdByKey = new Map<string, string>();
     let totalUnitsRecorded = 0;
 
     for (const item of batch) {
+      const resolvedInvoice = item.orderNumber || generateNextInvoiceNo(state.sales);
       let resolvedProductId = item.matchedProductId;
       if (!resolvedProductId) {
         const key = `${item.name.toLowerCase()}::${item.category}`;
@@ -324,7 +368,7 @@ export function NewSaleDialog({
             (opt) => opt.name.toLowerCase() === item.name.toLowerCase(),
           );
           const prefix = matchedOption?.codePrefix ?? 'OUT';
-          let resolvedCode = trimmedOrder;
+          let resolvedCode = item.orderNumber;
           if (!resolvedCode || existingCodes.has(resolvedCode.toUpperCase())) {
             let seq = state.products.length + 1;
             resolvedCode = `${prefix}-${String(seq).padStart(3, '0')}`;
@@ -351,24 +395,29 @@ export function NewSaleDialog({
       addSale({
         date: resolvedDate,
         invoiceNo: resolvedInvoice,
-        customerId: customers[0]?.id ?? '',
+        customerId: '',
         productId: resolvedProductId,
         quantity: item.quantity,
         salesperson: knownSalespersons[0] ?? 'Salma Rahman',
         courier: resolvedCourier,
-        trackingNo: trackingNo.trim() || undefined,
         note: note.trim() || undefined,
       });
       totalUnitsRecorded += item.quantity;
     }
 
+    const uniqueOrders = Array.from(new Set(batch.map((b) => b.orderNumber)));
+    const orderSummary =
+      uniqueOrders.length === 1
+        ? uniqueOrders[0]
+        : `${uniqueOrders.length} orders`;
+
     if (batch.length === 1) {
       toast.success(
-        `Stock Out ${resolvedInvoice} recorded (−${totalUnitsRecorded} pcs via ${resolvedCourier})`,
+        `Stock Out ${orderSummary} recorded (−${totalUnitsRecorded} pcs via ${resolvedCourier})`,
       );
     } else {
       toast.success(
-        `Stock Out ${resolvedInvoice} recorded (${batch.length} products, −${totalUnitsRecorded.toLocaleString('en-IN')} pcs via ${resolvedCourier})`,
+        `Stock Out ${orderSummary} recorded (${batch.length} products, −${totalUnitsRecorded.toLocaleString('en-IN')} pcs via ${resolvedCourier})`,
       );
     }
     onOpenChange(false);
@@ -392,11 +441,14 @@ export function NewSaleDialog({
               <Label htmlFor="out-order-no">Order Number *</Label>
               <Input
                 id="out-order-no"
+                type="text"
                 value={orderNumber}
                 onChange={(e) => setOrderNumber(e.target.value)}
                 placeholder="Enter order number..."
-                className="rounded-xl font-mono uppercase"
-                required
+                autoComplete="off"
+                spellCheck={false}
+                className="rounded-xl bg-background font-mono text-foreground uppercase"
+                required={selectedItems.length === 0}
               />
             </div>
 
@@ -519,7 +571,7 @@ export function NewSaleDialog({
 
               {selectedItems.length > 0 && (
                 <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
                     <span>Selected Products ({selectedItems.length})</span>
                     <span className="tabular-nums text-foreground">
                       Total: {queuedOutTotal.toLocaleString('en-IN')} pcs
@@ -528,21 +580,19 @@ export function NewSaleDialog({
                   <div className="flex flex-wrap gap-1.5">
                     {selectedItems.map((item) => (
                       <div
-                        key={item.id}
+                        key={`${item.orderNumber}::${item.name.toLowerCase()}`}
                         className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                       >
-                        {item.code && (
-                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
-                            {item.code}
-                          </span>
-                        )}
+                        <span className="font-mono text-[11px] font-semibold text-foreground">
+                          {item.orderNumber}
+                        </span>
                         <span className="font-medium text-foreground">{item.name}</span>
                         <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
                           −{item.quantity} pcs
                         </span>
                         <button
                           type="button"
-                          aria-label={`Remove ${item.name}`}
+                          aria-label={`Remove ${item.orderNumber} ${item.name}`}
                           onClick={() =>
                             setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
                           }
@@ -649,29 +699,15 @@ export function NewSaleDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="out-tracking">Order ID *</Label>
-              <Input
-                id="out-tracking"
-                value={trackingNo}
-                onChange={(e) => setTrackingNo(e.target.value)}
-                placeholder="e.g., ORD-88214"
-                className="rounded-xl font-mono"
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="out-note">Note (Optional)</Label>
-              <Input
-                id="out-note"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Delivery challan or remark..."
-                className="rounded-xl"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="out-note">Note (Optional)</Label>
+            <Input
+              id="out-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Delivery challan or remark..."
+              className="rounded-xl"
+            />
           </div>
 
           <DialogFooter className="gap-2 pt-2">
@@ -706,12 +742,6 @@ export function SalesPage() {
   const [courierFilter, setCourierFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'dispatches' | 'daily'>('dispatches');
-
-  const partyById = useMemo(() => {
-    const map: Record<string, (typeof state.parties)[number]> = {};
-    for (const p of state.parties) map[p.id] = p;
-    return map;
-  }, [state.parties]);
 
   const productById = useMemo(() => {
     const map: Record<string, (typeof state.products)[number]> = {};
@@ -764,7 +794,6 @@ export function SalesPage() {
       if (salespersonFilter !== 'all' && s.salesperson !== salespersonFilter) return false;
       if (!q) return true;
       const saleCourier = s.courier?.trim() || 'Direct Pickup';
-      const customer = partyById[s.customerId];
       const product = productById[s.productId];
       return (
         s.invoiceNo.toLowerCase().includes(q) ||
@@ -772,8 +801,6 @@ export function SalesPage() {
         saleCourier.toLowerCase().includes(q) ||
         (s.trackingNo?.toLowerCase().includes(q) ?? false) ||
         (s.note?.toLowerCase().includes(q) ?? false) ||
-        (customer?.name.toLowerCase().includes(q) ?? false) ||
-        (customer?.shopName.toLowerCase().includes(q) ?? false) ||
         (product?.name.toLowerCase().includes(q) ?? false) ||
         (product?.code.toLowerCase().includes(q) ?? false)
       );
@@ -782,7 +809,7 @@ export function SalesPage() {
       { ...state, sales: filteredForCourier },
       dateFilter ? { from: dateFilter, to: dateFilter } : undefined,
     );
-  }, [state, dateFilter, search, salespersonFilter, partyById, productById]);
+  }, [state, dateFilter, search, salespersonFilter, productById]);
 
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -794,7 +821,6 @@ export function SalesPage() {
         const saleCourier = s.courier?.trim() || 'Direct Pickup';
         if (courierFilter !== 'all' && saleCourier !== courierFilter) return false;
         if (!q) return true;
-        const customer = partyById[s.customerId];
         const product = productById[s.productId];
         return (
           s.invoiceNo.toLowerCase().includes(q) ||
@@ -802,28 +828,23 @@ export function SalesPage() {
           saleCourier.toLowerCase().includes(q) ||
           (s.trackingNo?.toLowerCase().includes(q) ?? false) ||
           (s.note?.toLowerCase().includes(q) ?? false) ||
-          (customer?.name.toLowerCase().includes(q) ?? false) ||
-          (customer?.shopName.toLowerCase().includes(q) ?? false) ||
           (product?.name.toLowerCase().includes(q) ?? false) ||
           (product?.code.toLowerCase().includes(q) ?? false)
         );
       });
-  }, [state.sales, search, salespersonFilter, courierFilter, dateFilter, partyById, productById]);
+  }, [state.sales, search, salespersonFilter, courierFilter, dateFilter, productById]);
 
   const kpis = useMemo(() => {
     let totalOut = 0;
     const skuSet = new Set<string>();
-    const custSet = new Set<string>();
     for (const s of filteredSales) {
       totalOut += s.quantity;
       skuSet.add(s.productId);
-      custSet.add(s.customerId);
     }
     return {
       totalOut,
       totalDispatches: filteredSales.length,
       uniqueSkus: skuSet.size,
-      activeCustomers: custSet.size,
     };
   }, [filteredSales]);
 
@@ -833,18 +854,14 @@ export function SalesPage() {
   ) => {
     const totalOut = items.reduce((sum, s) => sum + s.quantity, 0);
     const uniqueSkus = new Set(items.map((s) => s.productId)).size;
-    const activeCustomers = new Set(items.map((s) => s.customerId)).size;
     const rows: (string | number)[][] = items.map((s) => {
-      const cust = partyById[s.customerId];
       const prod = productById[s.productId];
       return [
         formatDate(s.date),
         s.invoiceNo,
-        cust ? `${cust.name} (${cust.shopName})` : s.customerId,
         prod ? `${prod.code} - ${prod.name}` : s.productId,
         `-${s.quantity} pcs`,
         s.courier?.trim() || 'Direct Pickup',
-        s.trackingNo ?? '—',
         s.salesperson,
         s.note ?? '',
       ];
@@ -854,9 +871,7 @@ export function SalesPage() {
         'TOTAL',
         `${items.length} dispatch(es)`,
         '',
-        '',
         `-${totalOut} pcs`,
-        '',
         '',
         '',
         '',
@@ -869,12 +884,10 @@ export function SalesPage() {
       subtitle: opts.subtitle,
       headers: [
         'Date',
-        'Ref / Invoice No',
-        'Customer',
+        'Order Number',
         'Product (CN Number)',
         'Qty Out',
         'Courier',
-        'Order ID',
         'Salesperson',
         'Note',
       ],
@@ -884,7 +897,6 @@ export function SalesPage() {
         { label: 'Total Stock Out', value: `-${totalOut} pcs` },
         { label: 'Total Dispatches', value: String(items.length) },
         { label: 'Unique Products Moved', value: String(uniqueSkus) },
-        { label: 'Active Customers', value: String(activeCustomers) },
       ],
       orientation: 'landscape',
     });
@@ -920,7 +932,6 @@ export function SalesPage() {
     toast.success(`Deleted dispatch ${sale.invoiceNo}`);
   };
 
-  const slipCustomer = slipSale ? partyById[slipSale.customerId] : undefined;
   const slipProduct = slipSale ? productById[slipSale.productId] : undefined;
 
   return (
@@ -932,7 +943,7 @@ export function SalesPage() {
             Stock Out (Deliveries)
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Track outgoing garment stock by customer, courier, CN number, and salesperson.
+            Track outgoing garment stock by courier, CN number, and salesperson.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -980,7 +991,7 @@ export function SalesPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
@@ -1020,20 +1031,6 @@ export function SalesPage() {
           </div>
           <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
             {kpis.uniqueSkus}
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Active Customers
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lime-soft text-success">
-              <Users className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
-            {kpis.activeCustomers}
           </p>
         </div>
       </div>
@@ -1248,7 +1245,7 @@ export function SalesPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search order number, customer, courier, order ID, CN number..."
+                  placeholder="Search order number, product, courier, CN number..."
                   className="pl-9 rounded-xl text-xs sm:text-sm"
                 />
               </div>
@@ -1276,7 +1273,6 @@ export function SalesPage() {
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Date</TableHead>
                     <TableHead>Order Number</TableHead>
-                    <TableHead>Customer</TableHead>
                     <TableHead>Product (CN Number)</TableHead>
                     <TableHead className="text-right">Qty Out</TableHead>
                     <TableHead>Courier</TableHead>
@@ -1288,13 +1284,12 @@ export function SalesPage() {
                 <TableBody>
                   {filteredSales.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">
+                      <TableCell colSpan={8} className="text-center py-10 text-muted-foreground">
                         No stock out dispatches match the current filter.
                       </TableCell>
                     </TableRow>
                   ) : (
                     filteredSales.map((sale) => {
-                      const customer = partyById[sale.customerId];
                       const product = productById[sale.productId];
                       const saleCourier = sale.courier?.trim() || 'Direct Pickup';
                       return (
@@ -1302,16 +1297,8 @@ export function SalesPage() {
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDate(sale.date)}
                           </TableCell>
-                          <TableCell className="whitespace-nowrap font-semibold text-xs">
+                          <TableCell className="whitespace-nowrap font-mono font-semibold text-xs text-foreground">
                             {sale.invoiceNo}
-                          </TableCell>
-                          <TableCell className="min-w-[140px]">
-                            <div className="font-medium text-sm">
-                              {customer?.name ?? 'Walk-in Customer'}
-                            </div>
-                            {customer?.shopName && (
-                              <div className="text-xs text-muted-foreground">{customer.shopName}</div>
-                            )}
                           </TableCell>
                           <TableCell className="min-w-[180px]">
                             <div className="font-medium text-sm">
@@ -1379,7 +1366,7 @@ export function SalesPage() {
                 {filteredSales.length > 0 && (
                   <TableFooter>
                     <TableRow>
-                      <TableCell colSpan={4} className="font-semibold text-xs sm:text-sm">
+                      <TableCell colSpan={3} className="font-semibold text-xs sm:text-sm">
                         Total Stock Out ({filteredSales.length} dispatch
                         {filteredSales.length === 1 ? '' : 'es'})
                       </TableCell>
@@ -1434,7 +1421,9 @@ export function SalesPage() {
                   <p className="text-xs text-muted-foreground">Phone: {state.company.phone}</p>
                 </div>
                 <div className="sm:text-right text-xs space-y-1">
-                  <p className="font-semibold text-sm">{slipSale.invoiceNo}</p>
+                  <p className="font-mono font-semibold text-sm text-foreground">
+                    Order No: {slipSale.invoiceNo}
+                  </p>
                   <p className="text-muted-foreground">Date: {formatDate(slipSale.date)}</p>
                   <p className="text-muted-foreground">
                     Courier:{' '}
@@ -1452,24 +1441,6 @@ export function SalesPage() {
                   )}
                   <p className="text-muted-foreground">Salesperson: {slipSale.salesperson}</p>
                 </div>
-              </div>
-
-              {/* Customer Info */}
-              <div className="rounded-xl bg-secondary/60 p-3 text-xs space-y-0.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Deliver To
-                </p>
-                <p className="font-semibold text-sm text-foreground">
-                  {slipCustomer?.name ?? 'Walk-in Customer'}
-                </p>
-                {slipCustomer?.shopName && (
-                  <p className="text-muted-foreground">{slipCustomer.shopName}</p>
-                )}
-                {slipCustomer?.mobile && (
-                  <p className="text-muted-foreground">
-                    {slipCustomer.mobile} • {slipCustomer.address}
-                  </p>
-                )}
               </div>
 
               {/* Line Item (Quantity Only) */}

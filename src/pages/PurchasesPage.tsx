@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
-  Building2,
   Calendar,
   Check,
   ChevronDown,
@@ -35,13 +34,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
   Table,
   TableBody,
   TableCell,
@@ -70,13 +62,7 @@ export function PurchasesPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [supplierFilter, setSupplierFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('');
-
-  const suppliers = useMemo(
-    () => state.parties.filter((p) => p.type === 'supplier'),
-    [state.parties],
-  );
 
   // Form state (mirrors Add New Product card)
   const [date, setDate] = useState(todayISO());
@@ -87,7 +73,7 @@ export function PurchasesPage() {
   const [selectedItems, setSelectedItems] = useState<
     Array<{
       id: string;
-      code: string;
+      cnNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
@@ -108,12 +94,6 @@ export function PurchasesPage() {
       setNameDropdownOpen(false);
     }
   }, [dialogOpen]);
-
-  const partyById = useMemo(() => {
-    const map: Record<string, (typeof state.parties)[number]> = {};
-    for (const p of state.parties) map[p.id] = p;
-    return map;
-  }, [state.parties]);
 
   const productById = useMemo(() => {
     const map: Record<string, (typeof state.products)[number]> = {};
@@ -141,35 +121,28 @@ export function PurchasesPage() {
       .sort((a, b) => b.date.localeCompare(a.date))
       .filter((p) => {
         if (dateFilter && p.date !== dateFilter) return false;
-        if (supplierFilter !== 'all' && p.supplierId !== supplierFilter) return false;
         if (!q) return true;
-        const sup = partyById[p.supplierId];
         const prod = productById[p.productId];
         return (
           p.billNo.toLowerCase().includes(q) ||
           (p.note?.toLowerCase().includes(q) ?? false) ||
-          (sup?.name.toLowerCase().includes(q) ?? false) ||
-          (sup?.shopName.toLowerCase().includes(q) ?? false) ||
           (prod?.name.toLowerCase().includes(q) ?? false) ||
           (prod?.code.toLowerCase().includes(q) ?? false)
         );
       });
-  }, [state.purchases, search, supplierFilter, dateFilter, partyById, productById]);
+  }, [state.purchases, search, dateFilter, productById]);
 
   const kpis = useMemo(() => {
     let totalStockIn = 0;
     const skuSet = new Set<string>();
-    const supSet = new Set<string>();
     for (const p of filteredPurchases) {
       totalStockIn += p.quantity;
       skuSet.add(p.productId);
-      supSet.add(p.supplierId);
     }
     return {
       totalStockIn,
       totalReceipts: filteredPurchases.length,
       uniqueSkus: skuSet.size,
-      activeSuppliers: supSet.size,
     };
   }, [filteredPurchases]);
 
@@ -211,29 +184,40 @@ export function PurchasesPage() {
   const isDuplicateCn = useMemo(() => {
     const trimmed = cnNumber.trim().toLowerCase();
     if (!trimmed) return false;
-    return (
-      state.products.some((p) => p.code.toLowerCase() === trimmed) ||
-      selectedItems.some((item) => item.code.toLowerCase() === trimmed)
-    );
-  }, [cnNumber, state.products, selectedItems]);
-
-  const suggestNextCode = (prefix: string, usedCodes: Set<string>) => {
-    let seq = 1;
-    let candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
-    while (usedCodes.has(candidate.toUpperCase())) {
-      seq += 1;
-      candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
-    }
-    return candidate;
-  };
+    return state.products.some((p) => p.code.toLowerCase() === trimmed);
+  }, [cnNumber, state.products]);
 
   const selectGarmentOption = (option: GarmentOption) => {
+    const trimmedCn = cnNumber.trim().toUpperCase();
+    if (!trimmedCn) {
+      toast.error('Please enter a CN Number before selecting a product.');
+      setNameDropdownOpen(false);
+      document.getElementById('in-cn')?.focus();
+      return;
+    }
+    if (isDuplicateCn) {
+      toast.error(`CN Number "${trimmedCn}" already exists. Please enter a new CN Number.`);
+      setNameDropdownOpen(false);
+      document.getElementById('in-cn')?.focus();
+      return;
+    }
     setProductName(option.name);
     setProductCategory(option.category);
     setNameDropdownOpen(false);
   };
 
   const handleQueueCurrentProduct = () => {
+    const stampedCn = cnNumber.trim().toUpperCase();
+    if (!stampedCn) {
+      toast.error('Please enter a CN Number before selecting a product.');
+      document.getElementById('in-cn')?.focus();
+      return;
+    }
+    if (isDuplicateCn) {
+      toast.error(`CN Number "${stampedCn}" already exists. Please enter a new CN Number.`);
+      document.getElementById('in-cn')?.focus();
+      return;
+    }
     const trimmedName = productName.trim();
     if (!trimmedName) {
       toast.error('Please select or type a Product Name before ticking.');
@@ -244,31 +228,36 @@ export function PurchasesPage() {
       toast.error('Stock quantity must be greater than 0.');
       return;
     }
-    const usedCodes = new Set<string>([
-      ...state.products.map((p) => p.code.toUpperCase()),
-      ...selectedItems.map((item) => item.code.toUpperCase()),
-    ]);
-    const rawCode = cnNumber.trim().toUpperCase();
-    if (rawCode && usedCodes.has(rawCode)) {
-      toast.error(`CN Number "${rawCode}" already exists. Please enter a new CN Number.`);
-      return;
-    }
-    const matchedOption = ALL_GARMENT_OPTIONS.find(
-      (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
-    );
-    const resolvedCode = rawCode || suggestNextCode(matchedOption?.codePrefix ?? 'SR', usedCodes);
 
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        id: `${resolvedCode}-${Date.now()}-${prev.length}`,
-        code: resolvedCode,
-        name: trimmedName,
-        category: productCategory,
-        quantity: parsedQty,
-      },
-    ]);
-    setCnNumber('');
+    const itemKey = `${stampedCn}::${trimmedName.toLowerCase()}`;
+    setSelectedItems((prev) => {
+      const existingIndex = prev.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === stampedCn &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                quantity: item.quantity + parsedQty,
+                category: productCategory,
+              }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          cnNumber: stampedCn,
+          name: trimmedName,
+          category: productCategory,
+          quantity: parsedQty,
+        },
+      ];
+    });
     setProductName('');
     setInlineQty('1');
     setNameDropdownOpen(false);
@@ -276,33 +265,36 @@ export function PurchasesPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const usedCodes = new Set<string>([
-      ...state.products.map((p) => p.code.toUpperCase()),
-      ...selectedItems.map((item) => item.code.toUpperCase()),
-    ]);
+    const trimmedCn = cnNumber.trim().toUpperCase();
+    const trimmedName = productName.trim();
+
+    if (selectedItems.length === 0 && !trimmedCn) {
+      toast.error('Please enter a CN Number before selecting a product.');
+      document.getElementById('in-cn')?.focus();
+      return;
+    }
 
     const batch: Array<{
-      code: string;
+      cnNumber: string;
       name: string;
       category: ProductCategory;
       quantity: number;
     }> = selectedItems.map((item) => ({
-      code: item.code,
+      cnNumber: item.cnNumber,
       name: item.name,
       category: item.category,
       quantity: item.quantity,
     }));
 
-    const trimmedCode = cnNumber.trim().toUpperCase();
-    const trimmedName = productName.trim();
-
     if (trimmedName) {
-      if (batch.length === 0 && !trimmedCode) {
-        toast.error('Please enter a new CN Number and Product Name.');
+      if (!trimmedCn) {
+        toast.error('Please enter a CN Number before selecting a product.');
+        document.getElementById('in-cn')?.focus();
         return;
       }
-      if (trimmedCode && usedCodes.has(trimmedCode)) {
-        toast.error(`CN Number "${trimmedCode}" already exists. Please enter a new CN Number.`);
+      if (isDuplicateCn) {
+        toast.error(`CN Number "${trimmedCn}" already exists. Please enter a new CN Number.`);
+        document.getElementById('in-cn')?.focus();
         return;
       }
       const activeQty = Math.floor(Number(inlineQty) || 0);
@@ -310,20 +302,29 @@ export function PurchasesPage() {
         toast.error('Stock quantity must be greater than 0.');
         return;
       }
-      const matchedOption = ALL_GARMENT_OPTIONS.find(
-        (opt) => opt.name.toLowerCase() === trimmedName.toLowerCase(),
+      const existingIdx = batch.findIndex(
+        (item) =>
+          item.cnNumber.toUpperCase() === trimmedCn &&
+          item.name.toLowerCase() === trimmedName.toLowerCase(),
       );
-      const resolvedCode =
-        trimmedCode || suggestNextCode(matchedOption?.codePrefix ?? 'SR', usedCodes);
-      usedCodes.add(resolvedCode);
-      batch.push({
-        code: resolvedCode,
-        name: trimmedName,
-        category: productCategory,
-        quantity: activeQty,
-      });
-    } else if (batch.length === 0) {
-      toast.error('Please enter a new CN Number and Product Name.');
+      const existingItem = existingIdx >= 0 ? batch[existingIdx] : undefined;
+      if (existingItem) {
+        batch[existingIdx] = {
+          ...existingItem,
+          quantity: existingItem.quantity + activeQty,
+        };
+      } else {
+        batch.push({
+          cnNumber: trimmedCn,
+          name: trimmedName,
+          category: productCategory,
+          quantity: activeQty,
+        });
+      }
+    }
+
+    if (batch.length === 0) {
+      toast.error('Please select or enter at least one Product Name.');
       return;
     }
 
@@ -336,7 +337,7 @@ export function PurchasesPage() {
     batch.forEach((item, idx) => {
       const createdProd = addProduct({
         date: resolvedDate,
-        code: item.code,
+        code: item.cnNumber,
         name: item.name,
         category: item.category,
         unit: 'piece',
@@ -347,7 +348,7 @@ export function PurchasesPage() {
       addPurchase({
         date: resolvedDate,
         billNo: `${yearPrefix}${String(startSeq + idx).padStart(3, '0')}`,
-        supplierId: suppliers[0]?.id ?? '',
+        supplierId: '',
         productId: createdProd.id,
         quantity: item.quantity,
         note: note.trim() || undefined,
@@ -355,11 +356,17 @@ export function PurchasesPage() {
       totalUnitsRecorded += item.quantity;
     });
 
+    const uniqueCns = Array.from(new Set(batch.map((b) => b.cnNumber)));
+    const cnSummary =
+      uniqueCns.length === 1
+        ? uniqueCns[0]
+        : `${uniqueCns.length} CN numbers`;
+
     if (batch.length === 1) {
-      toast.success(`Stock In ${batch[0]!.code} recorded (+${totalUnitsRecorded} pcs)`);
+      toast.success(`Stock In ${cnSummary} recorded (+${totalUnitsRecorded} pcs)`);
     } else {
       toast.success(
-        `Stock In recorded for ${batch.length} products (+${totalUnitsRecorded.toLocaleString('en-IN')} pcs total)`,
+        `Stock In ${cnSummary} recorded (${batch.length} products, +${totalUnitsRecorded.toLocaleString('en-IN')} pcs total)`,
       );
     }
     setDialogOpen(false);
@@ -371,21 +378,18 @@ export function PurchasesPage() {
   ) => {
     const totalUnits = items.reduce((sum, p) => sum + p.quantity, 0);
     const uniqueSkus = new Set(items.map((p) => p.productId)).size;
-    const uniqueSuppliers = new Set(items.map((p) => p.supplierId)).size;
     const rows: (string | number)[][] = items.map((p) => {
-      const sup = partyById[p.supplierId];
       const prod = productById[p.productId];
       return [
         formatDate(p.date),
         p.billNo,
-        sup ? `${sup.name} (${sup.shopName})` : p.supplierId,
         prod ? `${prod.code} - ${prod.name}` : p.productId,
         `+${p.quantity} pcs`,
         p.note ?? '',
       ];
     });
     if (items.length > 0) {
-      rows.push(['TOTAL', `${items.length} receipt(s)`, '', '', `+${totalUnits} pcs`, '']);
+      rows.push(['TOTAL', `${items.length} receipt(s)`, '', `+${totalUnits} pcs`, '']);
     }
 
     exportToPDF({
@@ -395,7 +399,6 @@ export function PurchasesPage() {
       headers: [
         'Date',
         'Ref / Bill No',
-        'Supplier',
         'Product (CN Number)',
         'Qty In',
         'Note',
@@ -406,7 +409,6 @@ export function PurchasesPage() {
         { label: 'Total Stock In', value: `+${totalUnits} pcs`, tone: 'success' },
         { label: 'Total Receipts', value: String(items.length) },
         { label: 'Unique Products Restocked', value: String(uniqueSkus) },
-        { label: 'Active Suppliers', value: String(uniqueSuppliers) },
       ],
       orientation: 'landscape',
     });
@@ -449,7 +451,7 @@ export function PurchasesPage() {
             Stock In (Received)
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Track incoming garment stock from factories and suppliers.
+            Track incoming garment stock received into inventory.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -497,7 +499,7 @@ export function PurchasesPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <div className="card-surface p-3.5 sm:p-5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
@@ -537,20 +539,6 @@ export function PurchasesPage() {
           </div>
           <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
             {kpis.uniqueSkus}
-          </p>
-        </div>
-
-        <div className="card-surface p-3.5 sm:p-5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
-              Active Suppliers
-            </span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-              <Building2 className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate">
-            {kpis.activeSuppliers}
           </p>
         </div>
       </div>
@@ -639,25 +627,9 @@ export function PurchasesPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ref, supplier, CN number, or note..."
+              placeholder="Search ref, product, CN number, or note..."
               className="pl-9 rounded-xl text-xs sm:text-sm"
             />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={supplierFilter} onValueChange={setSupplierFilter}>
-              <SelectTrigger className="w-full sm:w-[200px] rounded-xl text-xs sm:text-sm">
-                <SelectValue placeholder="All Suppliers" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Suppliers</SelectItem>
-                {suppliers.map((sup) => (
-                  <SelectItem key={sup.id} value={sup.id}>
-                    {sup.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </div>
         </div>
 
@@ -667,7 +639,6 @@ export function PurchasesPage() {
               <TableRow className="hover:bg-transparent">
                 <TableHead>Date</TableHead>
                 <TableHead>Ref / Bill No</TableHead>
-                <TableHead>Supplier</TableHead>
                 <TableHead>Product (CN Number)</TableHead>
                 <TableHead className="text-right">Qty In</TableHead>
                 <TableHead>Note</TableHead>
@@ -678,7 +649,7 @@ export function PurchasesPage() {
               {filteredPurchases.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={canEdit ? 7 : 6}
+                    colSpan={canEdit ? 6 : 5}
                     className="text-center py-10 text-muted-foreground"
                   >
                     No stock in receipts match the current filter.
@@ -686,7 +657,6 @@ export function PurchasesPage() {
                 </TableRow>
               ) : (
                 filteredPurchases.map((pur) => {
-                  const supplier = partyById[pur.supplierId];
                   const product = productById[pur.productId];
                   return (
                     <TableRow key={pur.id}>
@@ -695,14 +665,6 @@ export function PurchasesPage() {
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-semibold text-xs">
                         {pur.billNo}
-                      </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <div className="font-medium text-sm">
-                          {supplier?.name ?? pur.supplierId}
-                        </div>
-                        {supplier?.shopName && (
-                          <div className="text-xs text-muted-foreground">{supplier.shopName}</div>
-                        )}
                       </TableCell>
                       <TableCell className="min-w-[180px]">
                         <div className="font-medium text-sm">
@@ -744,7 +706,7 @@ export function PurchasesPage() {
             {filteredPurchases.length > 0 && (
               <TableFooter>
                 <TableRow>
-                  <TableCell colSpan={4} className="font-semibold text-xs sm:text-sm">
+                  <TableCell colSpan={3} className="font-semibold text-xs sm:text-sm">
                     Total Stock In ({filteredPurchases.length} receipt
                     {filteredPurchases.length === 1 ? '' : 's'})
                   </TableCell>
@@ -767,21 +729,21 @@ export function PurchasesPage() {
               Add Stock In
             </DialogTitle>
             <DialogDescription className="sr-only">
-              Record incoming garment stock received from a supplier.
+              Record incoming garment stock received into inventory.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="in-cn">
-                  CN Number {selectedItems.length === 0 ? '*' : '(Optional)'}
-                </Label>
+                <Label htmlFor="in-cn">CN Number *</Label>
                 <Input
                   id="in-cn"
                   value={cnNumber}
                   onChange={(e) => setCnNumber(e.target.value)}
                   placeholder="Enter new CN number..."
+                  autoComplete="off"
+                  spellCheck={false}
                   className={`rounded-xl font-mono uppercase ${
                     isDuplicateCn ? 'border-destructive focus-visible:ring-destructive' : ''
                   }`}
@@ -913,7 +875,7 @@ export function PurchasesPage() {
 
                 {selectedItems.length > 0 && (
                   <div className="mt-2 space-y-1.5 rounded-2xl border border-border bg-secondary/35 p-2.5">
-                    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
                       <span>Selected Products ({selectedItems.length})</span>
                       <span className="tabular-nums text-foreground">
                         Total: {queuedStockInTotal.toLocaleString('en-IN')} pcs
@@ -922,11 +884,11 @@ export function PurchasesPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {selectedItems.map((item) => (
                         <div
-                          key={item.id}
+                          key={`${item.cnNumber}::${item.name.toLowerCase()}`}
                           className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs shadow-2xs"
                         >
-                          <span className="font-mono text-[10px] font-semibold text-muted-foreground">
-                            {item.code}
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {item.cnNumber}
                           </span>
                           <span className="font-medium text-foreground">{item.name}</span>
                           <span className="rounded-full bg-lime-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground">
@@ -934,7 +896,7 @@ export function PurchasesPage() {
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.name}`}
+                            aria-label={`Remove ${item.cnNumber} ${item.name}`}
                             onClick={() =>
                               setSelectedItems((prev) => prev.filter((x) => x.id !== item.id))
                             }
