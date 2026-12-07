@@ -27,7 +27,7 @@ import { getRoleMeta } from "@/lib/rbac";
 import { useErp } from "@/store/erp-store";
 
 export function SettingsPage() {
-  const { state, updateCompany, resetDemoData } = useErp();
+  const { state, updateCompany, resetDemoData, resetAllData } = useErp();
 
   const [name, setName] = useState(state.company.name);
   const [tagline, setTagline] = useState(state.company.tagline);
@@ -82,6 +82,11 @@ export function SettingsPage() {
   const handleResetDemo = () => {
     resetDemoData();
     toast.success("Demo data restored to initial state");
+  };
+
+  const handleResetAll = () => {
+    resetAllData();
+    toast.success("All inventory data has been reset to zero");
   };
 
   const [credUsername, setCredUsername] = useState("");
@@ -310,41 +315,71 @@ export function SettingsPage() {
         </form>
       </section>
 
-      {/* Section 3: Reset Demo Data */}
+      {/* Section 3: Data Reset Controls */}
       <section className="card-surface flex flex-wrap items-center justify-between gap-4 p-4 sm:p-6">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold">Reset Demo Data</h3>
+          <h3 className="text-base font-semibold">Reset Inventory Data</h3>
           <p className="text-xs text-muted-foreground sm:text-sm">
-            Restore all products, stock in/out, returns, and damages to the default Salma Rahman
-            Trading House seed dataset.
+            Clear all products, stock in/out, returns, exchanges, and damages, or restore the
+            default Salma Rahman Trading House demo dataset.
           </p>
         </div>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <button
-              type="button"
-              className="inline-flex items-center gap-2 rounded-full border border-destructive/30 bg-destructive/10 px-4 py-2 text-xs font-medium text-destructive transition hover:bg-destructive/20 sm:px-5 sm:py-2.5 sm:text-sm"
-            >
-              <RotateCcw className="size-3.5 sm:size-4" />
-              Reset Demo Data
-            </button>
-          </AlertDialogTrigger>
-          <AlertDialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl">
-            <AlertDialogHeader>
-              <AlertDialogTitle>Reset all stock data to demo defaults?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This will overwrite all local changes you made to products, stock movements,
-                returns, damages, and company settings. This action cannot be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleResetDemo}>
-                Yes, restore demo data
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 rounded-full border border-destructive bg-destructive px-4 py-2 text-xs font-medium text-destructive-foreground transition hover:bg-destructive/90 sm:px-5 sm:py-2.5 sm:text-sm"
+              >
+                <Trash2 className="size-3.5 sm:size-4" />
+                Reset All Data
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Reset all business data to zero?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will permanently clear all products, stock in, stock out, returns, exchanges,
+                  and damaged records so you can start completely fresh. Company setup and login
+                  credentials are kept. This action cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={handleResetAll}>
+                  Yes, reset all data
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 rounded-full border border-destructive/30 bg-destructive/10 px-4 py-2 text-xs font-medium text-destructive transition hover:bg-destructive/20 sm:px-5 sm:py-2.5 sm:text-sm"
+              >
+                <RotateCcw className="size-3.5 sm:size-4" />
+                Reset Demo Data
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Reset all stock data to demo defaults?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will overwrite all local changes you made to products, stock movements,
+                  returns, damages, and company settings. This action cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={handleResetDemo}>
+                  Yes, restore demo data
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       </section>
     </div>
   );

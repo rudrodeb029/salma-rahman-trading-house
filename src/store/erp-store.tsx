@@ -56,6 +56,7 @@ export interface ErpContextValue {
   markNotificationRead: (alertId: string) => void;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
+  resetAllData: () => void;
 }
 
 const ErpContext = createContext<ErpContextValue | null>(null);
@@ -240,6 +241,30 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const resetAllData = useCallback(() => {
+    setState((prev) => {
+      const cleared: ErpState = {
+        ...prev,
+        currentRole: 'owner',
+        products: [],
+        purchases: [],
+        sales: [],
+        returns: [],
+        damages: [],
+        parties: [],
+        readNotificationIds: [],
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleared));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return cleared;
+    });
+  }, []);
+
   const stockTotals = useMemo(() => calcStockTotals(state), [state]);
   const alerts = useMemo(() => calcAlerts(state), [state]);
   const unreadAlertCount = useMemo(
@@ -296,6 +321,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       resetDemoData,
+      resetAllData,
     }),
     [
       state,
@@ -323,6 +349,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       resetDemoData,
+      resetAllData,
     ],
   );
 
