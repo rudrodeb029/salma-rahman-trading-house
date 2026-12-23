@@ -78,6 +78,13 @@ export type PdfChartSection =
       columns: PdfMiniBarColumn[];
     };
 
+export interface PdfExtraTable {
+  title: string;
+  subtitle?: string;
+  headers: string[];
+  rows: (string | number)[][];
+}
+
 export interface PdfExportOptions {
   filename: string;
   title: string;
@@ -86,12 +93,14 @@ export interface PdfExportOptions {
   rows: (string | number)[][];
   tableTitle?: string;
   tableSubtitle?: string;
+  extraTables?: PdfExtraTable[];
   company?: CompanySetup;
   summary?: PdfSummaryItem[];
   charts?: PdfChartSection[];
   orientation?: 'portrait' | 'landscape';
   hideGeneratedBadge?: boolean;
   hideHeaderMeta?: boolean;
+  footerPeriodLabel?: string;
 }
 
 const DEFAULT_COMPANY: CompanySetup = {
@@ -500,6 +509,44 @@ export function exportToPDF(options: PdfExportOptions): void {
           )
           .join('')
       : `<tr><td colspan="${Math.max(1, options.headers.length)}" class="empty-row">No records available for this report.</td></tr>`;
+
+  const extraTablesHtml = (options.extraTables ?? [])
+    .map((extra) => {
+      const extraAlign = extra.headers.map((h, idx) => isNumericColumn(h, idx, extra.rows));
+      const extraHead = `<tr>${extra.headers
+        .map((h, idx) => `<th class="${extraAlign[idx] ? 'num' : ''}">${escapeHtml(h)}</th>`)
+        .join('')}</tr>`;
+      const extraBody =
+        extra.rows.length > 0
+          ? extra.rows
+              .map(
+                (row) =>
+                  `<tr>${row
+                    .map((cell, idx) => {
+                      const text =
+                        cell === '' || cell === null || cell === undefined ? '—' : String(cell);
+                      return `<td class="${extraAlign[idx] ? 'num' : ''}">${escapeHtml(text)}</td>`;
+                    })
+                    .join('')}</tr>`,
+              )
+              .join('')
+          : `<tr><td colspan="${Math.max(1, extra.headers.length)}" class="empty-row">No records available for this section.</td></tr>`;
+      return `<div style="margin-top: 16px;">
+        <div class="table-section-head">
+          <div>
+            <h3 class="chart-title">${escapeHtml(extra.title)}</h3>
+            ${extra.subtitle ? `<p class="chart-subtitle">${escapeHtml(extra.subtitle)}</p>` : ''}
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>${extraHead}</thead>
+            <tbody>${extraBody}</tbody>
+          </table>
+        </div>
+      </div>`;
+    })
+    .join('');
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1171,6 +1218,8 @@ export function exportToPDF(options: PdfExportOptions): void {
       </table>
     </div>
 
+    ${extraTablesHtml}
+
     <div class="page-bottom">
       <div class="signatures">
         <div class="sig-box">
@@ -1189,7 +1238,7 @@ export function exportToPDF(options: PdfExportOptions): void {
 
       <footer class="doc-footer">
         <span>${escapeHtml(company.name)} &mdash; Official Inventory &amp; Stock Report</span>
-        <span>Printed ${escapeHtml(generatedAt)}</span>
+        <span>${options.footerPeriodLabel ? `Report Period: ${escapeHtml(options.footerPeriodLabel)} &nbsp;&bull;&nbsp; ` : ''}Printed ${escapeHtml(generatedAt)}</span>
       </footer>
     </div>
   </div>

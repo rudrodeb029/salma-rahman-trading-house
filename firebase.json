@@ -1,5 +1,10 @@
 {
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "hosting": {
+    "site": "srtradinghouse",
     "public": ".output/public",
     "ignore": [
       "firebase.json",

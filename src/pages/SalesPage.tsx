@@ -135,6 +135,16 @@ export function NewSaleDialog({
     return matches.length > 0 ? matches : ALL_GARMENT_OPTIONS;
   }, [productName]);
 
+  const stockByProductName = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of state.products) {
+      const key = p.name.trim().toLowerCase();
+      const qty = stockByProductId[p.id]?.currentStock ?? p.openingStock;
+      map.set(key, (map.get(key) ?? 0) + qty);
+    }
+    return map;
+  }, [state.products, stockByProductId]);
+
   const selectedProductStock = useMemo(() => {
     const nameKey = productName.trim().toLowerCase();
     let productTotal = 0;
@@ -522,6 +532,8 @@ export function NewSaleDialog({
                     {filteredGarmentOptions.map((option) => {
                       const selected =
                         productName.trim().toLowerCase() === option.name.toLowerCase();
+                      const availableStock =
+                        stockByProductName.get(option.name.toLowerCase()) ?? 0;
                       return (
                         <button
                           key={option.name}
@@ -553,14 +565,27 @@ export function NewSaleDialog({
                               </span>
                             )}
                           </span>
-                          <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                              selected
-                                ? 'bg-primary-foreground/20 text-primary-foreground'
-                                : 'bg-secondary text-muted-foreground'
-                            }`}
-                          >
-                            {option.category}
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                selected
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : availableStock > 0
+                                    ? 'bg-lime-soft text-success'
+                                    : 'bg-peach-soft text-peach'
+                              }`}
+                            >
+                              {availableStock.toLocaleString('en-IN')} pcs
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                selected
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : 'bg-secondary text-muted-foreground'
+                              }`}
+                            >
+                              {option.category}
+                            </span>
                           </span>
                         </button>
                       );

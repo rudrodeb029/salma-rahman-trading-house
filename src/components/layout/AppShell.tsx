@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Settings,
+  Store,
   Undo2,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { DamagesPage } from "@/pages/DamagesPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { ExchangesPage } from "@/pages/ExchangesPage";
 import { NotificationsPage } from "@/pages/NotificationsPage";
+import { OfflineSalesPage } from "@/pages/OfflineSalesPage";
 import { ProductsPage } from "@/pages/ProductsPage";
 import { PurchasesPage } from "@/pages/PurchasesPage";
 import { ReportsPage } from "@/pages/ReportsPage";
@@ -62,6 +64,7 @@ const NAV_GROUPS: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { id: "purchases", label: "Stock In", icon: ArrowDownToLine },
       { id: "sales", label: "Stock Out", icon: ArrowUpFromLine },
+      { id: "offline_sales", label: "Offline Sales", icon: Store },
       { id: "returns", label: "Returns", icon: Undo2 },
       { id: "exchanges", label: "Exchanges", icon: ArrowLeftRight },
     ],
@@ -79,6 +82,7 @@ const ALL_PAGE_IDS = new Set<PageId>([
   "stock",
   "damages",
   "sales",
+  "offline_sales",
   "purchases",
   "returns",
   "exchanges",
@@ -203,6 +207,8 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
         return <DamagesPage />;
       case "sales":
         return <SalesPage />;
+      case "offline_sales":
+        return <OfflineSalesPage />;
       case "purchases":
         return <PurchasesPage />;
       case "returns":
@@ -267,10 +273,10 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
               </div>
             )}
             <div className="min-w-0 leading-none">
-              <p className="font-brand-serif truncate text-[21px] font-medium leading-[1.05] tracking-[0.01em] text-[#2e241d]">
+              <p className="font-brand-serif truncate text-[21px] font-bold leading-[1.05] tracking-[0.01em] text-[#2e241d]">
                 {state.company.name}
               </p>
-              <p className="font-brand-script mt-0.5 truncate text-[17px] leading-[1.1] text-[#6d513b]">
+              <p className="font-brand-script mt-0.5 truncate text-[17px] font-normal leading-[1.1] text-[#6d513b]">
                 {state.company.tagline}
               </p>
             </div>
@@ -348,8 +354,12 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
 
           {/* Bottom Profile Card (Owner / Admin only) */}
           <div className="mt-2 flex w-full items-center gap-3 rounded-xl border bg-muted p-2.5 text-left">
-            <div className="grid size-9 shrink-0 place-items-center rounded-full bg-lime-soft text-xs font-semibold">
-              {companyInitials}
+            <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary p-1.5">
+              <img
+                src={state.company.logoDataUrl || "/company-logo.png"}
+                alt={state.company.name}
+                className="size-full object-contain"
+              />
             </div>
             <div className="min-w-0 flex-1 leading-tight">
               <p className="truncate text-sm font-medium">{roleMeta.shortLabel} View</p>
@@ -450,9 +460,13 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
             {/* Active role avatar */}
             <div
               title={`Active Role: ${roleMeta.label}`}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-peach-soft text-[11px] font-semibold ring-2 ring-card sm:size-10 sm:text-sm"
+              className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-primary p-1.5 ring-2 ring-card sm:size-10 sm:p-1.5"
             >
-              {roleMeta.shortLabel.slice(0, 2).toUpperCase()}
+              <img
+                src={state.company.logoDataUrl || "/company-logo.png"}
+                alt={state.company.name}
+                className="size-full object-contain"
+              />
             </div>
           </header>
 

@@ -66,6 +66,7 @@ export function PurchasesPage() {
 
   // Form state (mirrors Add New Product card)
   const [date, setDate] = useState(todayISO());
+  const [bookingDate, setBookingDate] = useState('');
   const [cnNumber, setCnNumber] = useState('');
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState<ProductCategory>('T-Shirt');
@@ -85,6 +86,7 @@ export function PurchasesPage() {
   useEffect(() => {
     if (dialogOpen) {
       setDate(todayISO());
+      setBookingDate('');
       setCnNumber('');
       setProductName('');
       setProductCategory('T-Shirt');
@@ -329,6 +331,7 @@ export function PurchasesPage() {
     }
 
     const resolvedDate = date || todayISO();
+    const resolvedBookingDate = bookingDate.trim() || undefined;
     const firstBill = generateNextBillNo(state.purchases);
     const yearPrefix = firstBill.slice(0, firstBill.lastIndexOf('-') + 1);
     const startSeq = Number(firstBill.slice(firstBill.lastIndexOf('-') + 1)) || 1;
@@ -337,6 +340,8 @@ export function PurchasesPage() {
     batch.forEach((item, idx) => {
       const createdProd = addProduct({
         date: resolvedDate,
+        bookingDate: resolvedBookingDate,
+        bookingStatus: resolvedBookingDate ? 'due' : undefined,
         code: item.cnNumber,
         name: item.name,
         category: item.category,
@@ -347,6 +352,7 @@ export function PurchasesPage() {
 
       addPurchase({
         date: resolvedDate,
+        bookingDate: resolvedBookingDate,
         billNo: `${yearPrefix}${String(startSeq + idx).padStart(3, '0')}`,
         supplierId: '',
         productId: createdProd.id,
@@ -380,8 +386,10 @@ export function PurchasesPage() {
     const uniqueSkus = new Set(items.map((p) => p.productId)).size;
     const rows: (string | number)[][] = items.map((p) => {
       const prod = productById[p.productId];
+      const bDate = p.bookingDate || prod?.bookingDate;
       return [
         formatDate(p.date),
+        bDate ? formatDate(bDate) : '—',
         p.billNo,
         prod ? `${prod.code} - ${prod.name}` : p.productId,
         `+${p.quantity} pcs`,
@@ -389,7 +397,7 @@ export function PurchasesPage() {
       ];
     });
     if (items.length > 0) {
-      rows.push(['TOTAL', `${items.length} receipt(s)`, '', `+${totalUnits} pcs`, '']);
+      rows.push(['TOTAL', '', `${items.length} receipt(s)`, '', `+${totalUnits} pcs`, '']);
     }
 
     exportToPDF({
@@ -398,6 +406,7 @@ export function PurchasesPage() {
       subtitle: opts.subtitle,
       headers: [
         'Date',
+        'Booking Date',
         'Ref / Bill No',
         'Product (CN Number)',
         'Qty In',
@@ -638,6 +647,7 @@ export function PurchasesPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead>Date</TableHead>
+                <TableHead>Booking Date</TableHead>
                 <TableHead>Ref / Bill No</TableHead>
                 <TableHead>Product (CN Number)</TableHead>
                 <TableHead className="text-right">Qty In</TableHead>
@@ -649,7 +659,7 @@ export function PurchasesPage() {
               {filteredPurchases.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={canEdit ? 6 : 5}
+                    colSpan={canEdit ? 7 : 6}
                     className="text-center py-10 text-muted-foreground"
                   >
                     No stock in receipts match the current filter.
@@ -658,10 +668,14 @@ export function PurchasesPage() {
               ) : (
                 filteredPurchases.map((pur) => {
                   const product = productById[pur.productId];
+                  const rowBookingDate = pur.bookingDate || product?.bookingDate;
                   return (
                     <TableRow key={pur.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                         {formatDate(pur.date)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        {rowBookingDate ? formatDate(rowBookingDate) : '—'}
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-semibold text-xs">
                         {pur.billNo}
@@ -706,7 +720,7 @@ export function PurchasesPage() {
             {filteredPurchases.length > 0 && (
               <TableFooter>
                 <TableRow>
-                  <TableCell colSpan={3} className="font-semibold text-xs sm:text-sm">
+                  <TableCell colSpan={4} className="font-semibold text-xs sm:text-sm">
                     Total Stock In ({filteredPurchases.length} receipt
                     {filteredPurchases.length === 1 ? '' : 's'})
                   </TableCell>
@@ -912,7 +926,7 @@ export function PurchasesPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="space-y-1.5">
                 <Label htmlFor="in-date">Date *</Label>
                 <Input
@@ -922,6 +936,17 @@ export function PurchasesPage() {
                   onChange={(e) => setDate(e.target.value)}
                   className="rounded-xl"
                   required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="in-booking-date">Booking Date</Label>
+                <Input
+                  id="in-booking-date"
+                  type="date"
+                  value={bookingDate}
+                  onChange={(e) => setBookingDate(e.target.value)}
+                  className="rounded-xl"
                 />
               </div>
 

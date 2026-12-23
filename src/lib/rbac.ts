@@ -16,6 +16,7 @@ const OWNER_PAGES: PageId[] = [
   'stock',
   'damages',
   'sales',
+  'offline_sales',
   'purchases',
   'returns',
   'exchanges',

@@ -28,75 +28,22 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  ALL_GARMENT_OPTIONS,
+  formatUnitDisplay,
+  PRODUCT_CATEGORIES,
+} from '@/lib/garment-presets';
+import type { GarmentOption } from '@/lib/garment-presets';
 import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
 import type { Product, ProductCategory, ProductUnit } from '@/types/erp';
 
-const CATEGORIES: ProductCategory[] = ['T-Shirt', 'Shirt', 'Pant'];
-
-function formatUnitDisplay(): string {
-  return 'Piece (pcs)';
-}
-
-interface ProductPresetSubType {
-  name: string;
-  codePrefix: string;
-}
-
-interface ProductPreset {
-  name: string;
-  category: ProductCategory;
-  codePrefix: string;
-  subTypes?: ProductPresetSubType[];
-}
-
-const PDF_PRODUCT_PRESETS: ProductPreset[] = [
-  { name: 'T-Shirt', category: 'T-Shirt', codePrefix: 'TS' },
-  { name: 'Export Pant', category: 'Pant', codePrefix: 'EP' },
-  { name: 'Local Pant', category: 'Pant', codePrefix: 'LP' },
-  { name: 'Shirt', category: 'Shirt', codePrefix: 'SH' },
-  { name: 'Polo', category: 'T-Shirt', codePrefix: 'PL' },
-  { name: 'Brand Pant', category: 'Pant', codePrefix: 'BP' },
-  { name: 'Drop Shoulder T-Shirt', category: 'T-Shirt', codePrefix: 'DS' },
-  {
-    name: 'Denim Pant',
-    category: 'Pant',
-    codePrefix: 'DP',
-    subTypes: [
-      { name: 'Denim Pant', codePrefix: 'DP' },
-      { name: 'Premium Denim Pant', codePrefix: 'PDP' },
-      { name: 'Sarikapor Pant', codePrefix: 'SP' },
-    ],
-  },
-];
-
-interface GarmentOption {
-  name: string;
-  category: ProductCategory;
-  codePrefix: string;
-  parentGroup?: string;
-}
-
-const ALL_GARMENT_OPTIONS: GarmentOption[] = PDF_PRODUCT_PRESETS.flatMap((preset) =>
-  preset.subTypes
-    ? preset.subTypes.map((sub) => ({
-        name: sub.name,
-        category: preset.category,
-        codePrefix: sub.codePrefix,
-        parentGroup: preset.name,
-      }))
-    : [
-        {
-          name: preset.name,
-          category: preset.category,
-          codePrefix: preset.codePrefix,
-        },
-      ],
-);
+const CATEGORIES = PRODUCT_CATEGORIES;
 
 interface ProductFormState {
   date: string;
+  bookingDate: string;
   code: string;
   name: string;
   category: ProductCategory;
@@ -107,6 +54,7 @@ interface ProductFormState {
 
 const EMPTY_FORM: ProductFormState = {
   date: '',
+  bookingDate: '',
   code: '',
   name: '',
   category: 'T-Shirt',
@@ -136,6 +84,7 @@ export function ProductsPage() {
   const [dateFilter, setDateFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ProductCategory>('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [bookingFilter, setBookingFilter] = useState<'all' | 'due' | 'paid'>('all');
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -162,21 +111,48 @@ export function ProductsPage() {
       Pant: 0,
     };
 
+    let dueBookings = 0;
+    let paidBookings = 0;
+
     for (const product of state.products) {
       categoryCounts[product.category] += 1;
+      if (product.bookingDate || product.bookingStatus) {
+        if (product.bookingStatus === 'paid') paidBookings += 1;
+        else dueBookings += 1;
+      }
     }
 
     return {
       totalSkus: state.products.length,
       categoryCounts,
+      dueBookings,
+      paidBookings,
     };
   }, [state.products]);
+
+  const handleToggleBookingPaid = (product: Product) => {
+    const isCurrentlyPaid = product.bookingStatus === 'paid';
+    const nextStatus = isCurrentlyPaid ? 'due' : 'paid';
+    updateProduct(product.id, { bookingStatus: nextStatus });
+    toast.success(
+      nextStatus === 'paid'
+        ? `Marked CN ${product.code} booking as Paid`
+        : `Marked CN ${product.code} booking as Due`,
+    );
+  };
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return state.products.filter((p) => {
       if (dateFilter && p.date !== dateFilter) return false;
       if (categoryFilter !== 'All' && p.category !== categoryFilter) return false;
+      if (bookingFilter !== 'all') {
+        const hasBooking = Boolean(p.bookingDate || p.bookingStatus);
+        if (!hasBooking) return false;
+        const isPaid = p.bookingStatus === 'paid';
+        if (bookingFilter === 'paid' && !isPaid) return false;
+        if (bookingFilter === 'due' && isPaid) return false;
+      }
       const summary = stockByProductId[p.id];
       const currentStock = summary ? summary.currentStock : p.openingStock;
       const isLow = currentStock <= p.lowStockLimit;
@@ -186,10 +162,19 @@ export function ProductsPage() {
         p.code.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
-        (p.date?.toLowerCase().includes(q) ?? false)
+        (p.date?.toLowerCase().includes(q) ?? false) ||
+        (p.bookingDate?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [state.products, stockByProductId, search, dateFilter, categoryFilter, lowStockOnly]);
+  }, [
+    state.products,
+    stockByProductId,
+    search,
+    dateFilter,
+    categoryFilter,
+    bookingFilter,
+    lowStockOnly,
+  ]);
 
   const openAddDialog = () => {
     setEditingProduct(null);
@@ -209,6 +194,7 @@ export function ProductsPage() {
     setEditingProduct(product);
     setForm({
       date: product.date || todayISO(),
+      bookingDate: product.bookingDate || '',
       code: product.code,
       name: product.name,
       category: product.category,
@@ -361,8 +347,11 @@ export function ProductsPage() {
         return;
       }
 
+      const resolvedBookingDate = form.bookingDate.trim() || undefined;
       updateProduct(editingProduct.id, {
         date: form.date || todayISO(),
+        bookingDate: resolvedBookingDate,
+        bookingStatus: resolvedBookingDate ? editingProduct.bookingStatus ?? 'due' : undefined,
         code,
         name,
         category: form.category,
@@ -445,9 +434,12 @@ export function ProductsPage() {
     }
 
     const resolvedDate = form.date || todayISO();
+    const resolvedBookingDate = form.bookingDate.trim() || undefined;
     for (const item of batch) {
       addProduct({
         date: resolvedDate,
+        bookingDate: resolvedBookingDate,
+        bookingStatus: resolvedBookingDate ? 'due' : undefined,
         code: item.cnNumber,
         name: item.name,
         category: item.category,
@@ -479,6 +471,8 @@ export function ProductsPage() {
   const handleExportPDF = () => {
     const headers = [
       'Date',
+      'Booking Date',
+      'Payment',
       'CN Number',
       'Product',
       'Type',
@@ -494,8 +488,12 @@ export function ProductsPage() {
       const current = summary ? summary.currentStock : p.openingStock;
       const status =
         current <= 0 ? 'Out of Stock' : current <= p.lowStockLimit ? 'Low Stock' : 'Healthy';
+      const hasBooking = Boolean(p.bookingDate || p.bookingStatus);
+      const paymentLabel = hasBooking ? (p.bookingStatus === 'paid' ? 'Paid' : 'Due') : '—';
       return [
         p.date ? formatDate(p.date) : '—',
+        p.bookingDate ? formatDate(p.bookingDate) : '—',
+        paymentLabel,
         p.code,
         p.name,
         p.category,
@@ -733,6 +731,40 @@ export function ProductsPage() {
 
             <button
               type="button"
+              onClick={() => setBookingFilter((prev) => (prev === 'due' ? 'all' : 'due'))}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all sm:px-3.5 ${
+                bookingFilter === 'due'
+                  ? 'border-peach/40 bg-peach-soft text-peach shadow-sm'
+                  : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground'
+              }`}
+            >
+              Booking Due
+              {kpis.dueBookings > 0 && (
+                <span className="ml-0.5 rounded-full bg-peach/15 px-1.5 py-0.2 text-[10px] font-semibold">
+                  {kpis.dueBookings}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBookingFilter((prev) => (prev === 'paid' ? 'all' : 'paid'))}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all sm:px-3.5 ${
+                bookingFilter === 'paid'
+                  ? 'border-lime/40 bg-lime-soft text-success shadow-sm'
+                  : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground'
+              }`}
+            >
+              Booking Paid
+              {kpis.paidBookings > 0 && (
+                <span className="ml-0.5 rounded-full bg-success/15 px-1.5 py-0.2 text-[10px] font-semibold">
+                  {kpis.paidBookings}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setLowStockOnly((prev) => !prev)}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all sm:px-3.5 ${
                 lowStockOnly
@@ -764,6 +796,7 @@ export function ProductsPage() {
                 <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Stock</th>
                 <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Current Stock</th>
                 <th className="px-3 py-3 text-right sm:px-4 sm:py-3.5">Low Limit</th>
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5">Booking</th>
                 <th className="px-3 py-3 sm:px-4 sm:py-3.5">Status</th>
                 {canEdit && <th className="px-3.5 py-3 text-right sm:px-5 sm:py-3.5">Actions</th>}
               </tr>
@@ -772,7 +805,7 @@ export function ProductsPage() {
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canEdit ? 10 : 9}
+                    colSpan={canEdit ? 11 : 10}
                     className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                   >
                     <Package className="mx-auto mb-2 h-8 w-8 opacity-40" />
@@ -834,6 +867,53 @@ export function ProductsPage() {
                       </td>
                       <td className="px-3 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-4 sm:py-3.5">
                         {product.lowStockLimit}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
+                        {product.bookingDate || product.bookingStatus ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {product.bookingDate && (
+                              <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">
+                                {formatDate(product.bookingDate)}
+                              </span>
+                            )}
+                            {product.bookingStatus === 'paid' ? (
+                              canEdit ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleBookingPaid(product)}
+                                  title="Click to mark as Due"
+                                  className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-semibold text-success transition hover:opacity-80 sm:px-2.5"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Paid
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-semibold text-success sm:px-2.5">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Paid
+                                </span>
+                              )
+                            ) : (
+                              <>
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-peach-soft px-2 py-0.5 text-[11px] font-semibold text-peach sm:px-2.5">
+                                  Due
+                                </span>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleBookingPaid(product)}
+                                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-primary/20 bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground shadow-2xs transition hover:opacity-90"
+                                  >
+                                    <Check className="h-3 w-3" />
+                                    Mark Paid
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         {isOut ? (
@@ -1090,7 +1170,7 @@ export function ProductsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="space-y-1.5">
                 <Label htmlFor="product-date">Date *</Label>
                 <Input
@@ -1100,6 +1180,17 @@ export function ProductsPage() {
                   onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
                   className="rounded-xl"
                   required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="product-booking-date">Booking Date</Label>
+                <Input
+                  id="product-booking-date"
+                  type="date"
+                  value={form.bookingDate}
+                  onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))}
+                  className="rounded-xl"
                 />
               </div>
 

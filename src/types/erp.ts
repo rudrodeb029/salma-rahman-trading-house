@@ -7,6 +7,7 @@ export type PageId =
   | 'stock'
   | 'damages'
   | 'sales'
+  | 'offline_sales'
   | 'purchases'
   | 'returns'
   | 'exchanges'
@@ -15,11 +16,14 @@ export type PageId =
 
 export type ProductCategory = 'Shirt' | 'Pant' | 'T-Shirt';
 
+export type BookingStatus = 'due' | 'paid';
+
 export type ProductUnit = 'piece' | 'dozen' | (string & {});
 
 export const COURIER_PRESETS = [
   'Sundarban',
   'Jononi',
+  'AJR',
 ] as const;
 
 export interface CompanySetup {
@@ -34,6 +38,8 @@ export interface CompanySetup {
 export interface Product {
   id: string;
   date?: string | undefined;
+  bookingDate?: string | undefined;
+  bookingStatus?: BookingStatus | undefined;
   code: string;
   name: string;
   category: ProductCategory;
@@ -49,6 +55,7 @@ export interface Product {
 export interface Purchase {
   id: string;
   date: string;
+  bookingDate?: string | undefined;
   billNo: string;
   supplierId: string;
   productId: string;
@@ -98,12 +105,30 @@ export interface Party {
   address: string;
 }
 
+export type OfflineSaleRecipientType = 'staff' | 'staff_reference';
+
+export interface OfflineSale {
+  id: string;
+  date: string;
+  refNo: string;
+  recipientType: OfflineSaleRecipientType;
+  staffName: string;
+  referenceName?: string | undefined;
+  productId?: string | undefined;
+  productName: string;
+  category: ProductCategory;
+  quantity: number;
+  amount?: number | undefined;
+  note?: string | undefined;
+}
+
 export interface ErpState {
   company: CompanySetup;
   currentRole: Role;
   products: Product[];
   purchases: Purchase[];
   sales: Sale[];
+  offlineSales: OfflineSale[];
   returns: ReturnEntry[];
   damages: DamageEntry[];
   parties: Party[];

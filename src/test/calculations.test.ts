@@ -27,6 +27,7 @@ function createEmptyState(): ErpState {
     products: [],
     purchases: [],
     sales: [],
+    offlineSales: [],
     returns: [],
     damages: [],
     parties: [],
@@ -266,6 +267,7 @@ describe('Pure Product & Stock Calculations', () => {
   it('calcCourierSummary computes per-courier totals, date filtering, and (date, courier) breakdown', () => {
     expect(COURIER_PRESETS).toContain('Sundarban');
     expect(COURIER_PRESETS).toContain('Jononi');
+    expect(COURIER_PRESETS).toContain('AJR');
 
     const state = createEmptyState();
     state.products = [
@@ -581,10 +583,11 @@ describe('Seed Data Integrity & RBAC', () => {
     }
   });
 
-  it('keeps Owner (Admin) as the only role with full access to all 11 sections', () => {
-    expect(getAllowedPages('owner').length).toBe(11);
+  it('keeps Owner (Admin) as the only role with full access to all 12 sections', () => {
+    expect(getAllowedPages('owner').length).toBe(12);
     expect(canAccessPage('owner', 'settings')).toBe(true);
     expect(canAccessPage('owner', 'damages')).toBe(true);
+    expect(canAccessPage('owner', 'offline_sales')).toBe(true);
     expect(canAccessPage('owner', 'exchanges')).toBe(true);
     expect(canMutate('owner', 'settings')).toBe(true);
     expect(getRoleMeta('owner').shortLabel).toBe('Owner');

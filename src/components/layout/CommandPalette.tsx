@@ -10,6 +10,7 @@
   Package,
   Plus,
   Settings,
+  Store,
   Undo2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -35,6 +36,7 @@ const PAGE_ITEMS: Array<{ id: PageId; label: string; group: string; icon: Lucide
   { id: "damages", label: "Damaged", group: "Inventory", icon: Flame },
   { id: "purchases", label: "Stock In", group: "Stock Movement", icon: ArrowDownToLine },
   { id: "sales", label: "Stock Out", group: "Stock Movement", icon: ArrowUpFromLine },
+  { id: "offline_sales", label: "Offline Sales", group: "Stock Movement", icon: Store },
   { id: "returns", label: "Returns", group: "Stock Movement", icon: Undo2 },
   { id: "exchanges", label: "Exchanges", group: "Stock Movement", icon: ArrowLeftRight },
   { id: "reports", label: "Reports", group: "Insights", icon: FileBarChart },

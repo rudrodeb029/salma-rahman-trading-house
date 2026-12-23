@@ -693,6 +693,7 @@ export function createSeedState(): ErpState {
         reason: 'Color bleed in storage rack',
       },
     ],
+    offlineSales: [],
     readNotificationIds: [],
   };
 }

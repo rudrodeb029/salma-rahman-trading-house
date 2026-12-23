@@ -22,7 +22,13 @@ import { exportToPDF, formatDate, todayISO } from "@/lib/format";
 import { useErp } from "@/store/erp-store";
 import type { DailySectionTotals } from "@/types/erp";
 
-type ReportTab = "daily-movement" | "stock-report" | "top-moving" | "returns-damage" | "courier";
+type ReportTab =
+  | "daily-movement"
+  | "stock-report"
+  | "top-moving"
+  | "returns-damage"
+  | "courier"
+  | "offline-sales";
 
 export function ReportsPage() {
   const { state, stockByProductId } = useErp();
@@ -33,6 +39,9 @@ export function ReportsPage() {
   const [courierFrom, setCourierFrom] = useState<string>("");
   const [courierTo, setCourierTo] = useState<string>("");
   const [selectedCourier, setSelectedCourier] = useState<string>("all");
+  const [offlineFrom, setOfflineFrom] = useState<string>("");
+  const [offlineTo, setOfflineTo] = useState<string>("");
+  const [offlineType, setOfflineType] = useState<"all" | "staff" | "staff_reference">("all");
 
   const prodMap = useMemo(
     () => new Map(state.products.map((p) => [p.id, p])),
@@ -44,11 +53,12 @@ export function ReportsPage() {
     const dates = [
       ...state.purchases.map((p) => p.date),
       ...state.sales.map((s) => s.date),
+      ...(state.offlineSales ?? []).map((o) => o.date),
       ...state.returns.map((r) => r.date),
       ...state.damages.map((d) => d.date),
     ].sort();
     return dates[dates.length - 1] ?? todayISO();
-  }, [state.purchases, state.sales, state.returns, state.damages]);
+  }, [state.purchases, state.sales, state.offlineSales, state.returns, state.damages]);
 
   // 1. Daily Stock Movement & All-Days Totals
   const dailyTotalsList = useMemo(() => calcDailyTotalsByDate(state), [state]);
@@ -124,8 +134,9 @@ export function ReportsPage() {
         productName: prodMap.get(d.productId)?.name ?? d.productId,
         productCode: prodMap.get(d.productId)?.code ?? "",
       }));
+    const offlineSalesRows = (state.offlineSales ?? []).filter((o) => o.date === selectedDate);
 
-    return { summary, stockInRows, stockOutRows, returnRows, damageRows };
+    return { summary, stockInRows, stockOutRows, returnRows, damageRows, offlineSalesRows };
   }, [state, selectedDate, prodMap]);
 
   // 2. Stock & Low Stock Report
@@ -292,6 +303,139 @@ export function ReportsPage() {
       topCourier,
     };
   }, [state, courierFrom, courierTo, selectedCourier]);
+
+  // 6. Offline Sales Report
+  const offlineReportData = useMemo(() => {
+    const all = (state.offlineSales ?? [])
+      .filter((o) => {
+        if (offlineFrom && o.date < offlineFrom) return false;
+        if (offlineTo && o.date > offlineTo) return false;
+        if (offlineType !== "all" && o.recipientType !== offlineType) return false;
+        return true;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.refNo.localeCompare(a.refNo));
+
+    let staffPcs = 0;
+    let refPcs = 0;
+    let refAmount = 0;
+    for (const o of all) {
+      if (o.recipientType === "staff") {
+        staffPcs += o.quantity;
+      } else {
+        refPcs += o.quantity;
+        refAmount += Number(o.amount) || 0;
+      }
+    }
+
+    return {
+      rows: all,
+      totalPcs: staffPcs + refPcs,
+      staffPcs,
+      refPcs,
+      refAmount,
+    };
+  }, [state.offlineSales, offlineFrom, offlineTo, offlineType]);
+
+  const exportOfflineRowsPDF = (
+    rowsToExport: typeof offlineReportData.rows,
+    opts: { filename: string; title: string; subtitle: string; includeAmount: boolean },
+  ) => {
+    const totalPcs = rowsToExport.reduce((s, r) => s + r.quantity, 0);
+    const totalRefAmount = rowsToExport.reduce(
+      (s, r) => s + (r.recipientType === "staff_reference" ? Number(r.amount) || 0 : 0),
+      0,
+    );
+    const headers = opts.includeAmount
+      ? ["Date", "Ref No", "Type", "Name", "Product", "Qty (pcs)", "Amount", "Note"]
+      : ["Date", "Ref No", "Office Staff", "Product", "Qty (pcs)", "Note"];
+
+    const tableRows: (string | number)[][] =
+      rowsToExport.length > 0
+        ? rowsToExport.map((o) => {
+            const person =
+              o.recipientType === "staff"
+                ? o.staffName || "—"
+                : o.referenceName || o.staffName || "—";
+            if (opts.includeAmount) {
+              return [
+                formatDate(o.date),
+                o.refNo,
+                o.recipientType === "staff" ? "Office Staff" : "Staff Reference",
+                person,
+                `${o.productName} (${o.category})`,
+                `${o.quantity} pcs`,
+                o.recipientType === "staff_reference"
+                  ? `৳${Math.round(Number(o.amount) || 0).toLocaleString("en-IN")}`
+                  : "—",
+                o.note || "—",
+              ];
+            }
+            return [
+              formatDate(o.date),
+              o.refNo,
+              person,
+              `${o.productName} (${o.category})`,
+              `${o.quantity} pcs`,
+              o.note || "—",
+            ];
+          })
+        : [
+            opts.includeAmount
+              ? ["—", "No offline sales recorded", "", "", "", "0 pcs", "—", "—"]
+              : ["—", "No office staff sales recorded", "", "", "0 pcs", "—"],
+          ];
+
+    tableRows.push(
+      opts.includeAmount
+        ? [
+            "TOTAL",
+            `${rowsToExport.length} record(s)`,
+            "",
+            "",
+            "",
+            `${totalPcs.toLocaleString("en-IN")} pcs`,
+            `৳${Math.round(totalRefAmount).toLocaleString("en-IN")}`,
+            "",
+          ]
+        : ["TOTAL", `${rowsToExport.length} record(s)`, "", "", `${totalPcs.toLocaleString("en-IN")} pcs`, ""],
+    );
+
+    const summary = opts.includeAmount
+      ? [
+          { label: "Total Records", value: String(rowsToExport.length) },
+          { label: "Total Qty", value: `${totalPcs.toLocaleString("en-IN")} pcs` },
+          {
+            label: "Reference Amount",
+            value: `৳${Math.round(totalRefAmount).toLocaleString("en-IN")}`,
+            tone: "success" as const,
+          },
+        ]
+      : [
+          { label: "Total Records", value: String(rowsToExport.length) },
+          { label: "Total Qty", value: `${totalPcs.toLocaleString("en-IN")} pcs` },
+        ];
+
+    exportToPDF({
+      filename: opts.filename,
+      title: opts.title,
+      subtitle: opts.subtitle,
+      headers,
+      rows: tableRows,
+      company: state.company,
+      summary,
+      orientation: "landscape",
+    });
+    toast.success(`Opened ${opts.title} PDF`);
+  };
+
+  const handleExportSelectedOfflineSalesPDF = () => {
+    exportOfflineRowsPDF(dailyData.offlineSalesRows, {
+      filename: `offline-sales-${selectedDate}`,
+      title: `Offline Sales — ${formatDate(selectedDate)}`,
+      subtitle: `${dailyData.offlineSalesRows.length} offline sale(s) recorded on ${formatDate(selectedDate)}`,
+      includeAmount: true,
+    });
+  };
 
   const handleExportSelectedStockInPDF = () => {
     const totalQty = dailyData.stockInRows.reduce((s, r) => s + r.quantity, 0);
@@ -678,6 +822,20 @@ export function ReportsPage() {
       return;
     }
 
+    if (activeTab === "offline-sales") {
+      const rangeLabel =
+        offlineFrom || offlineTo
+          ? `${offlineFrom ? formatDate(offlineFrom) : "Start"} to ${offlineTo ? formatDate(offlineTo) : "Today"}`
+          : "All recorded dates";
+      exportOfflineRowsPDF(offlineReportData.rows, {
+        filename: `offline-sales-report-${todayISO()}`,
+        title: "Offline Sales Report",
+        subtitle: `Office Staff & Reference sales • ${rangeLabel}`,
+        includeAmount: offlineType !== "staff",
+      });
+      return;
+    }
+
     exportToPDF({
       filename: `returns-damage-report-${todayISO()}`,
       title: "Returns & Damage Loss Report",
@@ -761,6 +919,12 @@ export function ReportsPage() {
               className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
             >
               5. Courier Dispatch
+            </TabsTrigger>
+            <TabsTrigger
+              value="offline-sales"
+              className="shrink-0 rounded-xl px-3 py-2 text-xs sm:px-3.5 sm:text-sm"
+            >
+              6. Offline Sales
             </TabsTrigger>
           </TabsList>
         </div>
@@ -1081,6 +1245,72 @@ export function ReportsPage() {
                         </td>
                       </tr>
                     </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 5. Offline Sales on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6 xl:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Offline Sales on {formatDate(selectedDate)} ({dailyData.offlineSalesRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedOfflineSalesPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Offline Sales PDF
+                </button>
+              </div>
+              {dailyData.offlineSalesRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No offline sales recorded on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Ref No</th>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Product</th>
+                        <th className="py-2 px-3 text-right">Qty</th>
+                        <th className="py-2 pl-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.offlineSalesRows.map((o) => (
+                        <tr key={o.id}>
+                          <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs font-semibold">
+                            {o.refNo}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3">
+                            {o.recipientType === "staff" ? "Office Staff" : "Staff Reference"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 font-medium">
+                            {o.recipientType === "staff"
+                              ? o.staffName || "—"
+                              : o.referenceName || o.staffName || "—"}
+                          </td>
+                          <td className="py-2 px-3">
+                            {o.productName}{" "}
+                            <span className="text-muted-foreground">({o.category})</span>
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 text-right font-semibold tabular-nums">
+                            {o.quantity} pcs
+                          </td>
+                          <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums">
+                            {o.recipientType === "staff_reference"
+                              ? `৳${Math.round(Number(o.amount) || 0).toLocaleString("en-IN")}`
+                              : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
                   </table>
                 </div>
               )}
@@ -1463,6 +1693,72 @@ export function ReportsPage() {
                 ))}
               </div>
             </section>
+
+            {/* 5. Offline Sales on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6 xl:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Offline Sales on {formatDate(selectedDate)} ({dailyData.offlineSalesRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedOfflineSalesPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Offline Sales PDF
+                </button>
+              </div>
+              {dailyData.offlineSalesRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No offline sales recorded on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Ref No</th>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Product</th>
+                        <th className="py-2 px-3 text-right">Qty</th>
+                        <th className="py-2 pl-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.offlineSalesRows.map((o) => (
+                        <tr key={o.id}>
+                          <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs font-semibold">
+                            {o.refNo}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3">
+                            {o.recipientType === "staff" ? "Office Staff" : "Staff Reference"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 font-medium">
+                            {o.recipientType === "staff"
+                              ? o.staffName || "—"
+                              : o.referenceName || o.staffName || "—"}
+                          </td>
+                          <td className="py-2 px-3">
+                            {o.productName}{" "}
+                            <span className="text-muted-foreground">({o.category})</span>
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 text-right font-semibold tabular-nums">
+                            {o.quantity} pcs
+                          </td>
+                          <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums">
+                            {o.recipientType === "staff_reference"
+                              ? `৳${Math.round(Number(o.amount) || 0).toLocaleString("en-IN")}`
+                              : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           </div>
         </TabsContent>
 
@@ -1548,6 +1844,72 @@ export function ReportsPage() {
                   </tbody>
                 </table>
               </div>
+            </section>
+
+            {/* 5. Offline Sales on selectedDate */}
+            <section className="card-surface overflow-hidden p-4 sm:p-6 xl:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold sm:text-base">
+                  Offline Sales on {formatDate(selectedDate)} ({dailyData.offlineSalesRows.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExportSelectedOfflineSalesPDF}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-accent print:hidden"
+                >
+                  <Download className="size-3.5" />
+                  Export Offline Sales PDF
+                </button>
+              </div>
+              {dailyData.offlineSalesRows.length === 0 ? (
+                <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                  No offline sales recorded on {formatDate(selectedDate)}.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Ref No</th>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Product</th>
+                        <th className="py-2 px-3 text-right">Qty</th>
+                        <th className="py-2 pl-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {dailyData.offlineSalesRows.map((o) => (
+                        <tr key={o.id}>
+                          <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs font-semibold">
+                            {o.refNo}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3">
+                            {o.recipientType === "staff" ? "Office Staff" : "Staff Reference"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 font-medium">
+                            {o.recipientType === "staff"
+                              ? o.staffName || "—"
+                              : o.referenceName || o.staffName || "—"}
+                          </td>
+                          <td className="py-2 px-3">
+                            {o.productName}{" "}
+                            <span className="text-muted-foreground">({o.category})</span>
+                          </td>
+                          <td className="whitespace-nowrap py-2 px-3 text-right font-semibold tabular-nums">
+                            {o.quantity} pcs
+                          </td>
+                          <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums">
+                            {o.recipientType === "staff_reference"
+                              ? `৳${Math.round(Number(o.amount) || 0).toLocaleString("en-IN")}`
+                              : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </div>
         </TabsContent>
@@ -1751,6 +2113,217 @@ export function ReportsPage() {
                         <td className="whitespace-nowrap py-2.5 pl-3 text-right font-semibold tabular-nums">
                           {row.totalUnits.toLocaleString("en-IN")} pcs
                         </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </TabsContent>
+
+        {/* TAB 6: OFFLINE SALES PDF REPORT */}
+        <TabsContent value="offline-sales" className="space-y-4 sm:space-y-5">
+          <div className="card-surface flex flex-col gap-3 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="text-base font-semibold sm:text-lg">Offline Sales Export PDF</h2>
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                Export all Offline Sales, or export Office Staff and Reference Sales separately as PDF
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <button
+                type="button"
+                onClick={() =>
+                  exportOfflineRowsPDF(offlineReportData.rows, {
+                    filename: `offline-sales-all-${todayISO()}`,
+                    title: "Offline Sales Report (All)",
+                    subtitle: `${offlineReportData.rows.length} record(s)`,
+                    includeAmount: true,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:text-sm"
+              >
+                <Download className="size-3.5" />
+                Export All PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const staffOnly = offlineReportData.rows.filter(
+                    (o) => o.recipientType === "staff",
+                  );
+                  exportOfflineRowsPDF(staffOnly, {
+                    filename: `offline-sales-staff-${todayISO()}`,
+                    title: "Office Staff Offline Sales Report",
+                    subtitle: `${staffOnly.length} office staff record(s)`,
+                    includeAmount: false,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3.5 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:text-sm"
+              >
+                <Download className="size-3.5" />
+                Export Staff PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const refOnly = offlineReportData.rows.filter(
+                    (o) => o.recipientType === "staff_reference",
+                  );
+                  exportOfflineRowsPDF(refOnly, {
+                    filename: `offline-sales-reference-${todayISO()}`,
+                    title: "Reference Offline Sales Report",
+                    subtitle: `${refOnly.length} reference record(s)`,
+                    includeAmount: true,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3.5 py-2 text-xs font-medium shadow-sm transition hover:bg-accent sm:text-sm"
+              >
+                <Download className="size-3.5" />
+                Export Reference PDF
+              </button>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-3.5 sm:p-4 print:hidden">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All Types" },
+                  { id: "staff", label: "Office Staff" },
+                  { id: "staff_reference", label: "Staff Reference" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setOfflineType(t.id)}
+                  className={`cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                    offlineType === t.id
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                aria-label="Offline sales from date"
+                value={offlineFrom}
+                onChange={(e) => setOfflineFrom(e.target.value)}
+                className="rounded-xl border bg-background px-3 py-1.5 text-xs outline-none sm:text-sm"
+              />
+              <span className="text-xs text-muted-foreground">to</span>
+              <input
+                type="date"
+                aria-label="Offline sales to date"
+                value={offlineTo}
+                onChange={(e) => setOfflineTo(e.target.value)}
+                className="rounded-xl border bg-background px-3 py-1.5 text-xs outline-none sm:text-sm"
+              />
+              {(offlineFrom || offlineTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfflineFrom("");
+                    setOfflineTo("");
+                  }}
+                  className="rounded-xl border bg-muted px-2.5 py-1.5 text-xs font-medium hover:bg-accent"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <div className="card-surface p-4">
+              <p className="text-xs text-muted-foreground">Total Offline Qty</p>
+              <p className="mt-1.5 text-xl font-semibold tabular-nums sm:text-2xl">
+                {offlineReportData.totalPcs.toLocaleString("en-IN")} pcs
+              </p>
+            </div>
+            <div className="card-surface p-4">
+              <p className="text-xs text-muted-foreground">Office Staff Qty</p>
+              <p className="mt-1.5 text-xl font-semibold tabular-nums sm:text-2xl">
+                {offlineReportData.staffPcs.toLocaleString("en-IN")} pcs
+              </p>
+            </div>
+            <div className="card-surface p-4">
+              <p className="text-xs text-muted-foreground">Reference Qty</p>
+              <p className="mt-1.5 text-xl font-semibold tabular-nums text-peach sm:text-2xl">
+                {offlineReportData.refPcs.toLocaleString("en-IN")} pcs
+              </p>
+            </div>
+            <div className="card-surface p-4">
+              <p className="text-xs text-muted-foreground">Reference Amount</p>
+              <p className="mt-1.5 text-xl font-semibold tabular-nums text-success sm:text-2xl">
+                ৳{Math.round(offlineReportData.refAmount).toLocaleString("en-IN")}
+              </p>
+            </div>
+          </div>
+
+          {/* Preview Table */}
+          <section className="card-surface overflow-hidden p-4 sm:p-6">
+            <h3 className="text-base font-semibold">
+              Offline Sales Records ({offlineReportData.rows.length})
+            </h3>
+            {offlineReportData.rows.length === 0 ? (
+              <p className="mt-4 rounded-2xl bg-muted/60 p-6 text-center text-xs text-muted-foreground sm:text-sm">
+                No offline sales match the current filter.
+              </p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
+                  <thead className="border-b text-[11px] uppercase text-muted-foreground">
+                    <tr>
+                      <th className="py-2.5 pr-3">Date</th>
+                      <th className="py-2.5 px-3">Ref No</th>
+                      <th className="py-2.5 px-3">Type</th>
+                      <th className="py-2.5 px-3">Name</th>
+                      <th className="py-2.5 px-3">Product</th>
+                      <th className="py-2.5 px-3 text-right">Qty (pcs)</th>
+                      <th className="py-2.5 px-3 text-right">Amount</th>
+                      <th className="py-2.5 pl-3">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {offlineReportData.rows.map((o) => (
+                      <tr key={o.id}>
+                        <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground">
+                          {formatDate(o.date)}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 px-3 font-mono text-xs font-semibold">
+                          {o.refNo}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 px-3">
+                          {o.recipientType === "staff" ? "Office Staff" : "Staff Reference"}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 px-3 font-medium">
+                          {o.recipientType === "staff"
+                            ? o.staffName || "—"
+                            : o.referenceName || o.staffName || "—"}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {o.productName}{" "}
+                          <span className="text-muted-foreground">({o.category})</span>
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 px-3 text-right font-semibold tabular-nums">
+                          {o.quantity} pcs
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 px-3 text-right font-semibold tabular-nums">
+                          {o.recipientType === "staff_reference"
+                            ? `৳${Math.round(Number(o.amount) || 0).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td className="py-2.5 pl-3 text-muted-foreground">{o.note || "—"}</td>
                       </tr>
                     ))}
                   </tbody>

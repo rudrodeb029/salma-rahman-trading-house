@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { createSeedState } from '@/data/seed';
+import { getFirebaseDb } from '@/lib/firebase';
 import {
   calcAlerts,
   calcPartyStockSummary,
@@ -11,6 +13,7 @@ import type {
   CompanySetup,
   DamageEntry,
   ErpState,
+  OfflineSale,
   Party,
   PartyStockSummary,
   Product,
@@ -23,6 +26,50 @@ import type {
 } from '@/types/erp';
 
 const STORAGE_KEY = 'srth_stock_v1';
+const FIRESTORE_COLLECTION = 'erp';
+const FIRESTORE_DOC_ID = 'main';
+
+function normalizeErpState(parsed: Partial<ErpState>): ErpState | null {
+  if (!parsed || typeof parsed !== 'object' || !parsed.company || !Array.isArray(parsed.products)) {
+    return null;
+  }
+  const migratedProducts = parsed.products.map((p) => {
+    const name =
+      p.name === 'Gabardine Pant'
+        ? 'Local Pant'
+        : p.name === 'Polo T-Shirt'
+          ? 'Polo'
+          : p.name;
+    return { ...p, name, unit: p.unit ?? 'piece' };
+  });
+  return {
+    ...createSeedState(),
+    ...parsed,
+    currentRole: 'owner',
+    products: migratedProducts,
+    offlineSales: Array.isArray(parsed.offlineSales) ? parsed.offlineSales : [],
+  };
+}
+
+function saveToLocalStorage(next: ErpState) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function saveToFirestore(next: ErpState) {
+  const db = getFirebaseDb();
+  if (!db) return;
+  try {
+    const payload = JSON.parse(JSON.stringify(next)) as ErpState;
+    await setDoc(doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID), payload);
+  } catch (err) {
+    console.error('Failed to save ERP state to Firestore:', err);
+  }
+}
 
 function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -47,6 +94,8 @@ export interface ErpContextValue {
   deletePurchase: (id: string) => void;
   addSale: (input: Omit<Sale, 'id'>) => Sale;
   deleteSale: (id: string) => void;
+  addOfflineSale: (input: Omit<OfflineSale, 'id'>) => OfflineSale;
+  deleteOfflineSale: (id: string) => void;
   addReturn: (input: Omit<ReturnEntry, 'id'>) => ReturnEntry;
   deleteReturn: (id: string) => void;
   addDamage: (input: Omit<DamageEntry, 'id'>) => DamageEntry;
@@ -65,29 +114,19 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<ErpState>(() => createSeedState());
   const [hydrated, setHydrated] = useState(false);
   const skipNextSaveRef = useRef(true);
+  const remoteReadyRef = useRef(false);
+  const lastRemoteJsonRef = useRef<string | null>(null);
 
-  // Hydrate safely on client only
+  // Hydrate safely on client from localStorage, then sync in real time with Cloud Firestore
   useEffect(() => {
+    let initialState = createSeedState();
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<ErpState>;
-        if (parsed && typeof parsed === 'object' && parsed.company && Array.isArray(parsed.products)) {
-          const migratedProducts = parsed.products.map((p) => {
-            const name =
-              p.name === 'Gabardine Pant'
-                ? 'Local Pant'
-                : p.name === 'Polo T-Shirt'
-                  ? 'Polo'
-                  : p.name;
-            return { ...p, name, unit: p.unit ?? 'piece' };
-          });
-          setState({
-            ...createSeedState(),
-            ...parsed,
-            currentRole: 'owner',
-            products: migratedProducts,
-          });
+        const normalized = normalizeErpState(JSON.parse(raw) as Partial<ErpState>);
+        if (normalized) {
+          initialState = normalized;
+          setState(normalized);
         }
       }
     } catch {
@@ -96,16 +135,46 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       skipNextSaveRef.current = false;
       setHydrated(true);
     }
+
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const docRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
+    const unsubscribe = onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const normalized = normalizeErpState(snap.data() as Partial<ErpState>);
+          if (normalized) {
+            remoteReadyRef.current = true;
+            lastRemoteJsonRef.current = JSON.stringify(normalized);
+            setState(normalized);
+            saveToLocalStorage(normalized);
+          }
+        } else if (!snap.metadata.fromCache) {
+          // Seed Firestore only when the server confirms the document does not exist yet
+          remoteReadyRef.current = true;
+          lastRemoteJsonRef.current = JSON.stringify(initialState);
+          void saveToFirestore(initialState);
+        }
+      },
+      (err) => {
+        console.error('Firestore sync error:', err);
+      },
+    );
+
+    return () => unsubscribe();
   }, []);
 
-  // Persist changes to localStorage on client
+  // Persist changes to localStorage and Cloud Firestore on client
   useEffect(() => {
     if (!hydrated || skipNextSaveRef.current) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors
-    }
+    saveToLocalStorage(state);
+    if (!remoteReadyRef.current) return;
+    const json = JSON.stringify(state);
+    if (json === lastRemoteJsonRef.current) return;
+    lastRemoteJsonRef.current = json;
+    void saveToFirestore(state);
   }, [state, hydrated]);
 
   const updateCompany = useCallback((patch: Partial<CompanySetup>) => {
@@ -166,6 +235,22 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({
       ...prev,
       sales: prev.sales.filter((s) => s.id !== id),
+    }));
+  }, []);
+
+  const addOfflineSale = useCallback((input: Omit<OfflineSale, 'id'>): OfflineSale => {
+    const created: OfflineSale = { ...input, id: createId('off') };
+    setState((prev) => ({
+      ...prev,
+      offlineSales: [created, ...(prev.offlineSales ?? [])],
+    }));
+    return created;
+  }, []);
+
+  const deleteOfflineSale = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      offlineSales: (prev.offlineSales ?? []).filter((o) => o.id !== id),
     }));
   }, []);
 
@@ -232,13 +317,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(() => {
     const fresh = createSeedState();
     setState(fresh);
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-      } catch {
-        // Ignore storage errors
-      }
-    }
+    saveToLocalStorage(fresh);
   }, []);
 
   const resetAllData = useCallback(() => {
@@ -249,18 +328,13 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
         products: [],
         purchases: [],
         sales: [],
+        offlineSales: [],
         returns: [],
         damages: [],
         parties: [],
         readNotificationIds: [],
       };
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleared));
-        } catch {
-          // Ignore storage errors
-        }
-      }
+      saveToLocalStorage(cleared);
       return cleared;
     });
   }, []);
@@ -274,6 +348,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
 
   const stockByProductId = useMemo(() => {
     const map: Record<string, ProductStockSummary> = {};
+    const offlineSales = state.offlineSales ?? [];
     for (const product of state.products) {
       map[product.id] = calcProductStock(
         product,
@@ -281,10 +356,19 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
         state.sales,
         state.returns,
         state.damages,
+        offlineSales,
+        state.products,
       );
     }
     return map;
-  }, [state.products, state.purchases, state.sales, state.returns, state.damages]);
+  }, [
+    state.products,
+    state.purchases,
+    state.sales,
+    state.offlineSales,
+    state.returns,
+    state.damages,
+  ]);
 
   const partyStatsById = useMemo(() => {
     const map: Record<string, PartyStockSummary> = {};
@@ -312,6 +396,8 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       deletePurchase,
       addSale,
       deleteSale,
+      addOfflineSale,
+      deleteOfflineSale,
       addReturn,
       deleteReturn,
       addDamage,
@@ -340,6 +426,8 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       deletePurchase,
       addSale,
       deleteSale,
+      addOfflineSale,
+      deleteOfflineSale,
       addReturn,
       deleteReturn,
       addDamage,

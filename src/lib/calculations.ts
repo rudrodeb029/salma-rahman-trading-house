@@ -8,6 +8,7 @@ import type {
   DamageEntry,
   DateFilter,
   ErpState,
+  OfflineSale,
   Party,
   PartyStockSummary,
   Product,
@@ -27,8 +28,36 @@ function isWithinDateRange(date: string, filter?: DateFilter): boolean {
 }
 
 /**
+ * Resolves which product SKU an offline sale deducts stock from.
+ * Prefers explicit productId; falls back to matching by product name (+ category).
+ */
+export function resolveOfflineSaleProductId(
+  offlineSale: OfflineSale,
+  products: Product[],
+): string | null {
+  if (offlineSale.productId && products.some((p) => p.id === offlineSale.productId)) {
+    return offlineSale.productId;
+  }
+  const targetName = offlineSale.productName.trim().toLowerCase();
+  if (!targetName) return null;
+
+  let best: Product | null = null;
+  let bestScore = -1;
+  for (const p of products) {
+    if (p.name.trim().toLowerCase() !== targetName) continue;
+    const categoryBonus = p.category === offlineSale.category ? 1_000_000 : 0;
+    const score = categoryBonus + p.openingStock;
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best ? best.id : null;
+}
+
+/**
  * Exact Stock Formula:
- * Current Stock = Opening Stock + Purchased (Stock In) - Sold (Stock Out)
+ * Current Stock = Opening Stock + Purchased (Stock In) - Sold (Stock Out + Offline Sales)
  *                 + Sales Return (Customer Return) - Purchase Return (Supplier Return) - Damaged
  */
 export function calcProductStock(
@@ -37,6 +66,8 @@ export function calcProductStock(
   sales: Sale[],
   returns: ReturnEntry[],
   damages: DamageEntry[],
+  offlineSales: OfflineSale[] = [],
+  allProducts: Product[] = [product],
 ): ProductStockSummary {
   const opening = product.openingStock;
   let purchased = 0;
@@ -50,6 +81,11 @@ export function calcProductStock(
   }
   for (const s of sales) {
     if (s.productId === product.id) sold += s.quantity;
+  }
+  for (const o of offlineSales) {
+    if (resolveOfflineSaleProductId(o, allProducts) === product.id) {
+      sold += o.quantity;
+    }
   }
   for (const r of returns) {
     if (r.productId !== product.id) continue;
@@ -92,6 +128,8 @@ export function calcStockTotals(state: ErpState): StockTotals {
   let lowStockCount = 0;
   let outOfStockCount = 0;
 
+  const offlineSales = state.offlineSales ?? [];
+
   for (const product of state.products) {
     const s = calcProductStock(
       product,
@@ -99,6 +137,8 @@ export function calcStockTotals(state: ErpState): StockTotals {
       state.sales,
       state.returns,
       state.damages,
+      offlineSales,
+      state.products,
     );
     opening += s.opening;
     stockIn += s.purchased;
@@ -144,6 +184,9 @@ export function calcStockPeriodSummary(
   }
   for (const s of state.sales) {
     if (isWithinDateRange(s.date, dateFilter)) stockOut += s.quantity;
+  }
+  for (const o of state.offlineSales ?? []) {
+    if (isWithinDateRange(o.date, dateFilter)) stockOut += o.quantity;
   }
   for (const r of state.returns) {
     if (!isWithinDateRange(r.date, dateFilter)) continue;
@@ -257,6 +300,8 @@ export function calcAlerts(state: ErpState): AlertItem[] {
   const readSet = new Set(state.readNotificationIds);
   const alerts: AlertItem[] = [];
 
+  const offlineSales = state.offlineSales ?? [];
+
   for (const product of state.products) {
     const stock = calcProductStock(
       product,
@@ -264,6 +309,8 @@ export function calcAlerts(state: ErpState): AlertItem[] {
       state.sales,
       state.returns,
       state.damages,
+      offlineSales,
+      state.products,
     );
 
     if (stock.isOutOfStock) {
@@ -461,6 +508,12 @@ export function calcDailyTotalsByDate(state: ErpState): DailySectionTotals[] {
     const row = getOrCreate(s.date);
     row.stockOutCount += 1;
     row.stockOutUnits += s.quantity;
+  }
+
+  for (const o of state.offlineSales ?? []) {
+    const row = getOrCreate(o.date);
+    row.stockOutCount += 1;
+    row.stockOutUnits += o.quantity;
   }
 
   for (const r of state.returns) {

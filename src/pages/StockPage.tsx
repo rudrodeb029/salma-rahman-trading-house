@@ -16,15 +16,27 @@ import {
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { resolveOfflineSaleProductId } from '@/lib/calculations';
 import { exportToPDF, formatDate, todayISO } from '@/lib/format';
 import { PRODUCT_CATEGORIES } from '@/lib/garment-presets';
+import { canMutate } from '@/lib/rbac';
 import { useErp } from '@/store/erp-store';
-import type { ProductCategory } from '@/types/erp';
+import type { BookingStatus, Product, ProductCategory } from '@/types/erp';
 
 type StockStatusFilter = 'All' | 'Low Stock' | 'Healthy';
 
 export function StockPage() {
-  const { state, stockByProductId } = useErp();
+  const { state, stockByProductId, updateProduct } = useErp();
+  const canEdit = canMutate(state.currentRole, 'products');
+
+  const handleBookingStatusChange = (product: Product, nextStatus: BookingStatus) => {
+    updateProduct(product.id, { bookingStatus: nextStatus });
+    toast.success(
+      nextStatus === 'paid'
+        ? `Marked CN ${product.code} booking as Paid`
+        : `Marked CN ${product.code} booking as Due`,
+    );
+  };
 
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
@@ -78,6 +90,11 @@ export function StockPage() {
         if (s.date < dateFilter) priorDelta -= s.quantity;
         else if (s.date === dateFilter) sold += s.quantity;
       }
+      for (const o of state.offlineSales ?? []) {
+        if (resolveOfflineSaleProductId(o, state.products) !== product.id) continue;
+        if (o.date < dateFilter) priorDelta -= o.quantity;
+        else if (o.date === dateFilter) sold += o.quantity;
+      }
       for (const r of state.returns) {
         if (r.productId !== product.id) continue;
         if (r.type === 'sales_return') {
@@ -117,6 +134,7 @@ export function StockPage() {
     state.products,
     state.purchases,
     state.sales,
+    state.offlineSales,
     state.returns,
     state.damages,
     stockByProductId,
@@ -216,22 +234,32 @@ export function StockPage() {
       'Returned (+)',
       'Damaged (-)',
       'Current Stock',
+      'Booking',
       'Low Limit',
       'Status',
     ];
-    const rows: (string | number)[][] = filteredRows.map((r) => [
-      r.product.code,
-      r.product.name,
-      r.product.category,
-      r.opening,
-      r.purchased,
-      r.sold,
-      r.salesReturned,
-      r.damaged,
-      r.currentStock,
-      r.product.lowStockLimit,
-      r.isOutOfStock ? 'Out of Stock' : r.isLowStock ? 'Low Stock' : 'Healthy',
-    ]);
+    const rows: (string | number)[][] = filteredRows.map((r) => {
+      const hasBooking = Boolean(r.product.bookingDate || r.product.bookingStatus);
+      const bookingLabel = hasBooking
+        ? `${r.product.bookingDate ? `${formatDate(r.product.bookingDate)} · ` : ''}${
+            r.product.bookingStatus === 'paid' ? 'Paid' : 'Due'
+          }`
+        : '—';
+      return [
+        r.product.code,
+        r.product.name,
+        r.product.category,
+        r.opening,
+        r.purchased,
+        r.sold,
+        r.salesReturned,
+        r.damaged,
+        r.currentStock,
+        bookingLabel,
+        r.product.lowStockLimit,
+        r.isOutOfStock ? 'Out of Stock' : r.isLowStock ? 'Low Stock' : 'Healthy',
+      ];
+    });
 
     if (filteredRows.length > 0) {
       rows.push([
@@ -244,6 +272,7 @@ export function StockPage() {
         filteredTotals.salesReturned,
         filteredTotals.damaged,
         filteredTotals.currentStock,
+        '',
         '',
         '',
       ]);
@@ -514,6 +543,7 @@ export function StockPage() {
                     Damaged (−)
                   </th>
                   <th className="px-3 py-3 sm:px-4 sm:py-3.5">Current Stock</th>
+                  <th className="px-3 py-3 sm:px-4 sm:py-3.5">Booking</th>
                   <th className="px-2.5 py-3 text-right sm:px-3 sm:py-3.5">Low Limit</th>
                   <th className="px-3.5 py-3 sm:px-5 sm:py-3.5">Status</th>
                 </tr>
@@ -522,7 +552,7 @@ export function StockPage() {
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={9}
+                      colSpan={10}
                       className="px-4 py-12 text-center text-muted-foreground sm:px-6 sm:py-14"
                     >
                       <Boxes className="mx-auto mb-2 h-8 w-8 opacity-40" />
@@ -602,6 +632,49 @@ export function StockPage() {
                             </div>
                           </div>
                         </td>
+                        <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
+                          {row.product.bookingDate || row.product.bookingStatus ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {row.product.bookingDate && (
+                                <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">
+                                  {formatDate(row.product.bookingDate)}
+                                </span>
+                              )}
+                              {canEdit ? (
+                                <select
+                                  aria-label={`Booking payment status for ${row.product.code}`}
+                                  value={row.product.bookingStatus === 'paid' ? 'paid' : 'due'}
+                                  onChange={(e) =>
+                                    handleBookingStatusChange(
+                                      row.product,
+                                      e.target.value as BookingStatus,
+                                    )
+                                  }
+                                  className={`h-7 cursor-pointer rounded-full border-0 px-2.5 text-[11px] font-semibold outline-none transition sm:text-xs ${
+                                    row.product.bookingStatus === 'paid'
+                                      ? 'bg-lime-soft text-success'
+                                      : 'bg-peach-soft text-peach'
+                                  }`}
+                                >
+                                  <option value="due">Due</option>
+                                  <option value="paid">Paid</option>
+                                </select>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    row.product.bookingStatus === 'paid'
+                                      ? 'bg-lime-soft text-success'
+                                      : 'bg-peach-soft text-peach'
+                                  }`}
+                                >
+                                  {row.product.bookingStatus === 'paid' ? 'Paid' : 'Due'}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </td>
                         <td className="px-2.5 py-2.5 text-right align-middle tabular-nums text-muted-foreground sm:px-3 sm:py-3.5">
                           {row.product.lowStockLimit}
                         </td>
@@ -653,7 +726,7 @@ export function StockPage() {
                       {filteredTotals.currentStock} pcs
                     </td>
                     <td
-                      colSpan={2}
+                      colSpan={3}
                       className="px-3.5 py-3 text-right text-muted-foreground sm:px-5 sm:py-3.5"
                     >
                       Formula verified
