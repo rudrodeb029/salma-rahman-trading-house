@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -825,7 +826,7 @@ export function ProductsPage() {
                   return (
                     <tr key={product.id} className="transition-colors hover:bg-secondary/35">
                       <td className="whitespace-nowrap px-3.5 py-2.5 align-middle text-[11px] text-muted-foreground sm:px-5 sm:py-3.5 sm:text-xs">
-                        {product.date ? formatDate(product.date) : '—'}
+                        <DateWithTimeAgo date={product.date} createdAt={product.createdAt} />
                       </td>
                       <td className="px-3 py-2.5 align-middle sm:px-4 sm:py-3.5">
                         <span className="inline-flex rounded-lg bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground sm:py-1 sm:text-xs">

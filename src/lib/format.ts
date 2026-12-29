@@ -91,6 +91,64 @@ export function todayISO(): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Formats an ISO timestamp into a short local clock time (e.g., "11:35 AM").
+ */
+export function formatClockTime(createdAt?: string): string {
+  if (!createdAt) return '';
+  const dt = new Date(createdAt);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+/**
+ * Formats how long ago a record was added (e.g., "Just now", "5m ago", "2h ago", "3d ago").
+ * Falls back cleanly to day-level comparison when older records only have a YYYY-MM-DD date.
+ */
+export function formatTimeAgo(
+  createdAt?: string,
+  fallbackDate?: string,
+  nowMs: number = Date.now(),
+): string {
+  if (createdAt) {
+    const ts = new Date(createdAt).getTime();
+    if (!Number.isNaN(ts)) {
+      const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+      if (diffSec < 60) return 'Just now';
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `${diffMin}m ago`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr}h ago`;
+      const diffDay = Math.floor(diffHr / 24);
+      if (diffDay < 30) return `${diffDay}d ago`;
+      const diffMo = Math.floor(diffDay / 30);
+      if (diffMo < 12) return `${diffMo}mo ago`;
+      return `${Math.floor(diffMo / 12)}y ago`;
+    }
+  }
+
+  if (fallbackDate && /^\d{4}-\d{2}-\d{2}/.test(fallbackDate)) {
+    const [y, m, d] = fallbackDate.slice(0, 10).split('-').map(Number);
+    if (y && m && d) {
+      const now = new Date(nowMs);
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const targetStart = new Date(y, m - 1, d).getTime();
+      const diffDays = Math.floor((todayStart - targetStart) / 86_400_000);
+      if (diffDays <= 0) return 'Today';
+      if (diffDays < 30) return `${diffDays}d ago`;
+      const diffMo = Math.floor(diffDays / 30);
+      if (diffMo < 12) return `${diffMo}mo ago`;
+      return `${Math.floor(diffMo / 12)}y ago`;
+    }
+  }
+
+  return '';
+}
+
 function escapeCSVCell(value: string | number): string {
   const str = String(value ?? '');
   if (/[",\n\r]/.test(str)) {

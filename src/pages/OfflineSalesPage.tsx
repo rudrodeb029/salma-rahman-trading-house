@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -1061,7 +1062,7 @@ export function OfflineSalesPage() {
                 filteredEntries.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                      {formatDate(item.date)}
+                      <DateWithTimeAgo date={item.date} createdAt={item.createdAt} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-xs font-semibold">
                       {item.refNo}

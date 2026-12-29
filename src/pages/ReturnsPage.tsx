@@ -26,6 +26,7 @@ import type {
   ProductStockSummary,
   ReturnEntry,
 } from '@/types/erp';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -902,7 +903,7 @@ export function ReturnsPage() {
                   return (
                     <TableRow key={ret.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(ret.date)}
+                        <DateWithTimeAgo date={ret.date} createdAt={ret.createdAt} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-lime-soft text-success">

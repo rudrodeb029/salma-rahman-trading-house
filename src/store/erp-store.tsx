@@ -189,7 +189,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addProduct = useCallback((input: Omit<Product, 'id'>): Product => {
-    const created: Product = { ...input, id: createId('prod') };
+    const created: Product = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('prod'),
+    };
     setState((prev) => ({ ...prev, products: [created, ...prev.products] }));
     return created;
   }, []);
@@ -213,7 +217,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addPurchase = useCallback((input: Omit<Purchase, 'id'>): Purchase => {
-    const created: Purchase = { ...input, id: createId('pur') };
+    const created: Purchase = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('pur'),
+    };
     setState((prev) => ({ ...prev, purchases: [created, ...prev.purchases] }));
     return created;
   }, []);
@@ -226,7 +234,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addSale = useCallback((input: Omit<Sale, 'id'>): Sale => {
-    const created: Sale = { ...input, id: createId('sal') };
+    const created: Sale = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('sal'),
+    };
     setState((prev) => ({ ...prev, sales: [created, ...prev.sales] }));
     return created;
   }, []);
@@ -239,7 +251,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addOfflineSale = useCallback((input: Omit<OfflineSale, 'id'>): OfflineSale => {
-    const created: OfflineSale = { ...input, id: createId('off') };
+    const created: OfflineSale = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('off'),
+    };
     setState((prev) => ({
       ...prev,
       offlineSales: [created, ...(prev.offlineSales ?? [])],
@@ -255,7 +271,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addReturn = useCallback((input: Omit<ReturnEntry, 'id'>): ReturnEntry => {
-    const created: ReturnEntry = { ...input, id: createId('ret') };
+    const created: ReturnEntry = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('ret'),
+    };
     setState((prev) => ({ ...prev, returns: [created, ...prev.returns] }));
     return created;
   }, []);
@@ -268,7 +288,11 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addDamage = useCallback((input: Omit<DamageEntry, 'id'>): DamageEntry => {
-    const created: DamageEntry = { ...input, id: createId('dmg') };
+    const created: DamageEntry = {
+      ...input,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      id: createId('dmg'),
+    };
     setState((prev) => ({ ...prev, damages: [created, ...prev.damages] }));
     return created;
   }, []);

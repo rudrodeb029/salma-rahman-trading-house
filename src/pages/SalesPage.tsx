@@ -27,6 +27,7 @@ import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
 import { COURIER_PRESETS } from '@/types/erp';
 import type { ProductCategory, Sale } from '@/types/erp';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -1320,7 +1321,7 @@ export function SalesPage() {
                       return (
                         <TableRow key={sale.id}>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                            {formatDate(sale.date)}
+                            <DateWithTimeAgo date={sale.date} createdAt={sale.createdAt} />
                           </TableCell>
                           <TableCell className="whitespace-nowrap font-mono font-semibold text-xs text-foreground">
                             {sale.invoiceNo}

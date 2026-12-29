@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -973,7 +974,7 @@ export function ExchangesPage() {
                   return (
                     <TableRow key={ex.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(ex.date)}
+                        <DateWithTimeAgo date={ex.date} createdAt={ex.createdAt} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-mono text-xs font-semibold">
                         {ex.originalRef}

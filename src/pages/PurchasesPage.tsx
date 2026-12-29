@@ -22,6 +22,7 @@ import {
 import type { GarmentOption } from '@/lib/garment-presets';
 import { canMutate } from '@/lib/rbac';
 import type { ProductCategory, Purchase } from '@/types/erp';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -672,7 +673,7 @@ export function PurchasesPage() {
                   return (
                     <TableRow key={pur.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(pur.date)}
+                        <DateWithTimeAgo date={pur.date} createdAt={pur.createdAt} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                         {rowBookingDate ? formatDate(rowBookingDate) : '—'}

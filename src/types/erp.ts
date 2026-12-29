@@ -38,6 +38,7 @@ export interface CompanySetup {
 export interface Product {
   id: string;
   date?: string | undefined;
+  createdAt?: string | undefined;
   bookingDate?: string | undefined;
   bookingStatus?: BookingStatus | undefined;
   code: string;
@@ -55,6 +56,7 @@ export interface Product {
 export interface Purchase {
   id: string;
   date: string;
+  createdAt?: string | undefined;
   bookingDate?: string | undefined;
   billNo: string;
   supplierId: string;
@@ -67,6 +69,7 @@ export interface Purchase {
 export interface Sale {
   id: string;
   date: string;
+  createdAt?: string | undefined;
   invoiceNo: string;
   customerId: string;
   productId: string;
@@ -80,6 +83,7 @@ export interface Sale {
 export interface ReturnEntry {
   id: string;
   date: string;
+  createdAt?: string | undefined;
   type: 'sales_return' | 'purchase_return';
   originalRef: string;
   productId: string;
@@ -90,6 +94,7 @@ export interface ReturnEntry {
 export interface DamageEntry {
   id: string;
   date: string;
+  createdAt?: string | undefined;
   productId: string;
   quantity: number;
   reason: string;
@@ -110,6 +115,7 @@ export type OfflineSaleRecipientType = 'staff' | 'staff_reference';
 export interface OfflineSale {
   id: string;
   date: string;
+  createdAt?: string | undefined;
   refNo: string;
   recipientType: OfflineSaleRecipientType;
   staffName: string;

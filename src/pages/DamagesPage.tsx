@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DateWithTimeAgo } from '@/components/ui/added-time';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -692,7 +693,7 @@ export function DamagesPage() {
                   return (
                     <TableRow key={entry.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(entry.date)}
+                        <DateWithTimeAgo date={entry.date} createdAt={entry.createdAt} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-mono text-xs font-semibold">
                         {product?.code ?? '—'}
